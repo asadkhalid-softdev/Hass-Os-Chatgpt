@@ -19,9 +19,36 @@ The panel uses your existing ChatGPT conversation agent, model and permissions. 
 - IME composition does not send prematurely.
 - A reply indicator appears while the assistant is working. You can draft the next message, but another send and history clearing are blocked until the current reply finishes.
 
-Version 0.5.2 renders GitHub Flavored Markdown: real tables with headers and aligned columns, headings, nested numbered/bulleted lists, read-only task lists, block quotes, horizontal rules, bold/italic/strikethrough text, inline code, fenced code blocks with language labels, and source links. Wide tables scroll inside the message on mobile and can be focused for keyboard scrolling. This is a local Markdown renderer, not ChatGPT’s proprietary frontend. Mathematical notation, Mermaid diagrams and syntax highlighting are not included. Source links open in a separate tab; message HTML and images are treated as text rather than executed or fetched. Use **Copy** to copy an assistant response.
+The sidebar renders GitHub Flavored Markdown: real tables with headers and aligned columns, headings, nested numbered/bulleted lists, read-only task lists, block quotes, horizontal rules, bold/italic/strikethrough text, inline code, fenced code blocks with language labels, and source links. Wide tables scroll inside the message on mobile and can be focused for keyboard scrolling. This is a local Markdown renderer, not ChatGPT’s proprietary frontend. Mathematical notation, Mermaid diagrams and syntax highlighting are not included. Source links open in a separate tab; message HTML and images are treated as text rather than executed or fetched. Use **Copy** to copy an assistant response.
 
 Internet search is controlled by **Allow internet search** in Configure. Direct automation mode can apply requested updates and restore their backups from chat. Dashboard proposals and manual-mode automation proposals require **Configure → Review changes**; the chat provides a settings/review link for administrators. Log access is administrator-only and can be disabled independently.
+
+## Memory
+
+1. Select the assistant, then open the bookmark icon in the header and turn on **Use saved memories**. Memory starts off for each Home Assistant user and integration entry.
+2. Say “Remember that the study is my office.” Check the **Memory saved** indicator or open the bookmark again to verify the note.
+3. In a later conversation, ask “Which room is my office?” You can also ask to list, correct or forget a preference. Use the editor to add, change or remove a note directly.
+
+Home Assistant stores these notes independently of chat history and ChatGPT account memories. When enabled, the assistant receives up to six recalled notes and instructions for using the memory tools. It can search or list additional notes. **Automatically remember preferences** lets the model decide which durable preferences to save. With it off, the model is instructed to wait for an explicit request. This is a model instruction, not a confirmation dialog.
+
+Administrators can add household notes in the editor. Anyone using the same assistant with memory enabled can receive those notes. The model can only change personal notes. Each personal or household collection holds up to 100 notes of 400 characters each.
+
+**Shared speakers** use the Home Assistant identity configured for voice. Anyone within earshot can potentially hear or change that user's memories. Use a dedicated voice user and keep private information out of shared accounts.
+
+Turning memory off keeps the notes for later. Clearing history keeps them too. Delete unwanted notes in the editor and clear history separately if the conversation also contains those facts.
+
+## Files
+
+Choose **+**, drop files into the chat or paste a screenshot. Review the attachment chips, remove anything unintended, then type a request and send. Sending attachments alone requests a summary. For example, attach a maintenance schedule and ask “Turn this into a weekly checklist and create a downloadable Word document.”
+
+| Direction | Supported formats | Limits |
+| --- | --- | --- |
+| Upload | PNG, JPG, JPEG, WebP, PDF, DOCX, XLSX, PPTX and UTF-8 text including TXT, MD, JSON, YAML, YML, CSV, LOG, XML, ICS, PY, JS, TS, CSS, HTML, TOML and INI | Four files and 2 MiB total per message, including at most 128 KiB of text files |
+| Download | TXT, MD, CSV, JSON, YAML, YML, ICS and simple text-only DOCX | Four files and 48,000 bytes of source text total per reply |
+
+The selected model must support the input type. Attachments go to OpenAI for the current turn. The sidebar saves their metadata. Replies may quote their contents. Reattach a file if you need the original in a later message. Remove passwords, tokens and personal details before uploading. Only use trusted documents, especially when the assistant can control devices.
+
+Select a generated file card to download it. Save important files before clearing history or before older messages expire. Review generated content before importing it into another app or using it in Home Assistant.
 
 ## Message history
 
@@ -55,4 +82,4 @@ If administration is enabled, or your history contains administrator configurati
 
 The panel communicates over HA’s authenticated WebSocket and never receives your OAuth credentials. Its private history store is `.storage/chatgpt_assist.sidebar_history`; secure your HA host and backups because private storage is not encryption. The selected agent sends conversation context to OpenAI as usual. Internet search has its own privacy considerations described in the [search guide](WEB_SEARCH.md).
 
-Backend checks run against Core 2026.3.4 and 2026.10.1. Chromium tests cover desktop/mobile rendering, Enter/Shift+Enter, history, clear confirmation, source links, safe rendering, pending replies and identity changes. The browser tests use an isolated HA API fixture; verify the sidebar on your actual installation after updating.
+Backend checks cover Core 2026.3.4, 2026.10.1 and 2026.12.3. Chromium tests cover desktop/mobile rendering, Enter/Shift+Enter, history, clear confirmation, source links, safe rendering, pending replies and identity changes. The browser tests use an isolated HA API fixture; verify the sidebar on your actual installation after updating.

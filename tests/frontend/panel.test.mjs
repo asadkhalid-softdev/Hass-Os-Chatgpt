@@ -37,6 +37,15 @@ async function fixture(width = 1200, messages = []) {
         if (message.operation === "agents") return {agents: [{entry_id: "account", title: "My ChatGPT", model: "GPT-6.1 Sol", web_search: true}]};
         if (message.operation === "history") return {messages: window.historyMessages, busy: false};
         if (message.operation === "clear") { window.historyMessages = []; return {messages: [], busy: false}; }
+        if (message.operation === "memory") {
+          const state = window.mem ||= {enabled:false,automatic:false,admin:true,items:[]};
+          if (message.action==="settings") Object.assign(state,{enabled:message.enabled,automatic:message.automatic});
+          if (message.action==="save") state.items.push({id:"note",shared:message.shared,text:message.text});
+          if (message.action==="update") state.items[0].text=message.text;
+          if (message.action==="delete") state.items=[];
+          return structuredClone(state);
+        }
+        if (message.operation === "download") return {name:"plan.md",data:btoa("# Kitchen")};
         if (message.operation === "send") {
           window.historyMessages.push({role: "user", content: message.text, time: Date.now()/1000});
           if (window.blockReply) await new Promise((resolve) => { window.finishReply = resolve; });
@@ -260,4 +269,62 @@ test("Alexa transcript refresh preserves an unsent draft and never sends chat", 
     assert.equal(await page.getByText("Alexa", {exact: true}).count(), 2);
     assert.equal(await page.evaluate(() => sent.filter((item) => item.operation === "send").length), 0);
   } finally { await page.close(); }
+});
+
+test("memory editor, opt-in and private identity reset",async()=>{
+  const page=await fixture(1050);
+  try {
+    await page.screenshot({path:"test-results/start.png"});
+    const button=name=>page.getByRole("button",{name,exact:true});
+    await button("Memory").click();
+    await page.getByLabel("Use saved memories").check();
+    await page.getByLabel("Automatically remember preferences").check();
+    const text=page.getByLabel("Memory text");
+    await text.fill("The study is my office.");
+    await button("Save memory").click();
+    await page.getByText("The study is my office.").waitFor();
+    await page.screenshot({path:"test-results/memory.png"});
+    await button("Edit").click();
+    await text.fill("Office faces east.");
+    await button("Save changes").click();
+    await page.getByText("Office faces east.").waitFor();
+    await button("Delete").click();
+    await button("Confirm delete").click();
+    await page.getByText("No memories saved yet.").waitFor();
+    await text.fill("private draft");
+    await page.evaluate(()=>{const el=document.querySelector("chatgpt-assist-panel");el.hass={...el.hass,user:{id:"two"}};});
+    assert.equal(await page.getByRole("dialog").count(),0);
+    assert.equal(await text.count(),0);
+  } finally {await page.close();}
+});
+
+test("mobile attachment validation, removal, send and authenticated download",async()=>{
+  const page=await fixture(390,[
+    {role:"user",content:"Make a weekly cleaning plan.",attachments:[{name:"kitchen.txt",size:96}]},
+    {role:"assistant",content:"Here’s a plan for the kitchen.\n\n- Wipe the counters daily.\n- Clean out the fridge on Friday.",files:[{id:"file-1",name:"plan.md",size:9}],changes:["save"]}
+  ]);
+  try {
+    const picker=page.locator('chatgpt-assist-panel input[type="file"]');
+    const attach=name=>picker.setInputFiles({name,mimeType:"text/plain",buffer:Buffer.from("example")});
+    const button=name=>page.getByRole("button",{name,exact:true});
+    const download=page.waitForEvent("download");
+    await button("Download plan.md").click();
+    const file=await download;
+    assert.equal(file.suggestedFilename(),"plan.md");
+    assert.equal(await readFile(await file.path(),"utf8"),"# Kitchen");
+    await attach("binary.exe");
+    await page.getByRole("alert").waitFor();
+    await attach("draft.txt");
+    await button("Remove draft.txt").click();
+    await attach("reminders.txt");
+    await button("Remove reminders.txt").waitFor();
+    await page.screenshot({path:"test-results/files.png"});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+    const input=page.getByRole("textbox",{name:"Your message"});
+    await input.fill("Summarize");
+    await input.press("Enter");
+    await page.waitForFunction(()=>sent.some(m=>m.operation==="send"));
+    assert.deepEqual(await page.evaluate(()=>sent.find(m=>m.operation==="send").attachments),[{name:"reminders.txt",data:"ZXhhbXBsZQ=="}]);
+    assert.equal(await button("Remove reminders.txt").count(),0);
+  } finally {await page.close();}
 });

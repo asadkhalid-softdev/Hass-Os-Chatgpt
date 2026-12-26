@@ -20,8 +20,10 @@ from homeassistant.helpers import llm
 from homeassistant.helpers.chat_session import async_get_chat_session
 from homeassistant.helpers.storage import Store
 
+from . import chat_files
 from .compat import schema as vol
 from .const import DOMAIN
+from .memory import Memories, MemoryErrorResponse
 
 PANEL_KEY = f"{DOMAIN}.panel"
 PANEL_PATH = "chatgpt-assist"
@@ -68,6 +70,15 @@ def archive(log):
     # Strip dict-subclass attributes (for example IntentResponseDict.original),
     # retaining only the JSON data that can be sent back to the provider.
     result = json.loads(json.dumps(result))
+    # Do not keep a second, stale memory database in saved tool calls/results.
+    result = [item for item in result if not str(item.get("tool_name")).startswith("memory_")]
+    for item in result:
+        if isinstance(item.get("native"), dict) and "output" in item["native"]:
+            item["native"]["output"] = [
+                step
+                for step in item["native"]["output"]
+                if not (step.get("type") == "function_call" and str(step.get("name")).startswith("memory_"))
+            ]
     # Trim whole turns, keeping function calls and their outputs together.
     while result and (len(result) > 240 or len(json.dumps(result).encode()) > MAX_CONTEXT_BYTES):
         next_turn = next((i for i, item in enumerate(result[1:], 1) if item["role"] == "user"), len(result))
@@ -109,11 +120,13 @@ class SidebarChat:
         self.hass = hass
         self.entries = {}
         self.records = {}
+        self.memories = Memories(hass)
         self.locks = {}
         self.save_lock = asyncio.Lock()
         self.store = Store(hass, 1, f"{DOMAIN}.sidebar_history", private=True)
 
     async def load(self):
+        await self.memories.load()
         self.records = await self.store.async_load() or {}
 
     async def save(self):
@@ -195,6 +208,8 @@ class SidebarChat:
         busy = self.locks.get(key, asyncio.Lock()).locked()
         messages = copy.deepcopy(record["messages"])
         for item in messages:
+            for file in item.get("files", []):
+                file.pop("_content", None)
             if item.get("source") == "alexa" and item.get("role") == "user":
                 if not item["content"].startswith(ALEXA_PREFIX):
                     item["content"] = ALEXA_PREFIX + item["content"]
@@ -209,7 +224,7 @@ class SidebarChat:
 
     async def history(self, user_id, entry_id):
         key, _, _ = await self.authorize(user_id, entry_id)
-        return self.public(key)
+        return {**self.public(key), "memory_enabled": self.memories.enabled(entry_id, user_id)}
 
     async def clear(self, user_id, entry_id):
         key, _, _ = await self.authorize(user_id, entry_id)
@@ -228,7 +243,17 @@ class SidebarChat:
             await self.save()
         return self.public(key)
 
-    async def send(self, user_id, entry_id, text, request_id, context, language=None):
+    async def download(self, user_id, entry_id, file_id):
+        key, _, _ = await self.authorize(user_id, entry_id)
+        for msg in self.records.get(key, {}).get("messages", []):
+            for file in msg.get("files", []):
+                if file["id"] == file_id:
+                    result = await self.hass.async_add_executor_job(chat_files.download, file)
+                    await self.authorize(user_id, entry_id)
+                    return result
+        raise PanelError("This file is no longer available.")
+
+    async def send(self, user_id, entry_id, text, request_id, context, language=None, attachments=()):
         if not text.strip() or len(text) > 4000 or not request_id or len(request_id) > 128:
             raise PanelError("Enter a message of up to 4,000 characters.")
         if context.user_id != user_id:
@@ -243,6 +268,13 @@ class SidebarChat:
                 return {**self.public(key), "busy": False}
             from .logs import LogsAccess
 
+            metadata, parts = (
+                await self.hass.async_add_executor_job(chat_files.uploads, attachments)
+                if attachments
+                else ([], [])
+            )
+            if attachments:
+                await self.authorize(user_id, entry_id)
             record["administrative"] |= bool(entry.options.get("administration")) or (
                 entry.options.get("logs_access", False)
                 and await LogsAccess(self.hass, entry).is_admin(user_id)
@@ -250,6 +282,8 @@ class SidebarChat:
             record["messages"].append(
                 {"role": "user", "content": text.strip(), "time": time.time(), "request_id": request_id}
             )
+            if metadata:
+                record["messages"][-1]["attachments"] = metadata
             reply = {
                 "role": "assistant",
                 "content": "",
@@ -260,6 +294,7 @@ class SidebarChat:
             record["messages"].append(reply)
             await self.save()  # Record delivery before a potentially irreversible action.
             with (
+                chat_files.sidebar_turn(entry_id, user_id, parts, reply),
                 _chat_session(self.hass, record["session"], context) as session,
                 conversation.async_get_chat_log(self.hass, session) as log,
             ):
@@ -302,7 +337,8 @@ class SidebarChat:
                 restore(log, record["context"], agent_id)
             while (
                 len(record["messages"]) > MAX_MESSAGES
-                or len(json.dumps(record["messages"]).encode()) > MAX_HISTORY_BYTES
+                or len(json.dumps(record["messages"], ensure_ascii=False).encode()) > MAX_HISTORY_BYTES
+                and len(record["messages"]) > 2
             ):
                 del record["messages"][:2]
             await self.save()
@@ -310,6 +346,7 @@ class SidebarChat:
             return {**self.public(key), "busy": False}
 
     async def remove_entry(self, entry_id):
+        await self.memories.remove(entry_id)
         self.records = {key: value for key, value in self.records.items() if value["entry_id"] != entry_id}
         await self.save()
 
@@ -406,7 +443,8 @@ class SidebarChat:
             finally:
                 while (
                     len(record["messages"]) > MAX_MESSAGES
-                    or len(json.dumps(record["messages"]).encode()) > MAX_HISTORY_BYTES
+                    or len(json.dumps(record["messages"], ensure_ascii=False).encode()) > MAX_HISTORY_BYTES
+                    and len(record["messages"]) > 2
                 ):
                     del record["messages"][:2]
                 await self.save()
@@ -426,7 +464,14 @@ class SidebarChat:
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/sidebar",
-        vol.Required("operation"): vol.In(["agents", "history", "send", "clear"]),
+        vol.Required("operation"): vol.In(["agents", "history", "send", "clear", "memory", "download"]),
+        vol.Optional("attachments"): [{vol.Required("name"): str, vol.Required("data"): str}],
+        vol.Optional("file_id"): str,
+        vol.Optional("action"): vol.In(["settings", "list", "save", "update", "delete"]),
+        vol.Optional("shared"): bool,
+        vol.Optional("enabled"): bool,
+        vol.Optional("automatic"): bool,
+        vol.Optional("note_id"): str,
         vol.Optional("entry_id"): str,
         vol.Optional("text"): str,
         vol.Optional("request_id"): str,
@@ -443,6 +488,17 @@ async def websocket_sidebar(hass, connection, msg):
             result = {"agents": await backend.agents(user_id)}
         elif operation == "history":
             result = await backend.history(user_id, msg.get("entry_id"))
+        elif operation == "download":
+            result = await backend.download(user_id, msg.get("entry_id"), msg.get("file_id"))
+        elif operation == "memory":
+            entry_id = msg.get("entry_id")
+            await backend.authorize(user_id, entry_id)
+            result = await backend.memories.access(
+                entry_id,
+                user_id,
+                msg.get("action", "list"),
+                **{k: msg[k] for k in ("enabled", "automatic", "shared", "note_id", "text") if k in msg},
+            )
         elif operation == "clear":
             result = await backend.clear(user_id, msg.get("entry_id"))
         else:
@@ -453,9 +509,12 @@ async def websocket_sidebar(hass, connection, msg):
                 msg.get("request_id", ""),
                 connection.context(msg),
                 msg.get("language"),
+                msg.get("attachments", []),
             )
         connection.send_result(msg["id"], result)
-    except PanelError as err:
+    except chat_files.FileProblem as err:
+        connection.send_error(msg["id"], "bad_attachment", str(err))
+    except (PanelError, MemoryErrorResponse) as err:
         connection.send_error(msg["id"], "chat_unavailable", str(err))
     except Exception:
         connection.send_error(
@@ -498,7 +557,7 @@ async def async_setup_panel(hass: HomeAssistant, entry):
                 webcomponent_name="chatgpt-assist-panel",
                 sidebar_title="ChatGPT Assist",
                 sidebar_icon="mdi:chat-outline",
-                module_url=ASSET_URL + "?v=0.7.0",
+                module_url=ASSET_URL + "?v=0.12.0",
                 require_admin=False,
             )
 

@@ -82,6 +82,8 @@ Device control, web search, sensor history, administrator logs, configuration ad
 
 | I want to… | Where to start |
 | --- | --- |
+| Remember preferences across chats | [Enable and manage memory](docs/SIDEBAR_CHAT.md#memory) |
+| Upload a document or download a generated file | [Work with files](docs/SIDEBAR_CHAT.md#files) |
 | Read or clear conversations | [Sidebar chat](docs/SIDEBAR_CHAT.md) |
 | Tune response time and reasoning | [Model settings](docs/REASONING.md) |
 | Compare yesterday's temperatures | [Sensor history and statistics](docs/HISTORY.md) |

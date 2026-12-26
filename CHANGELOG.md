@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.12.0
+
+- Redesigned the sidebar for desktop and mobile with a centered composer, starter prompts and file cards.
+- Added opt-in personal memory, model tools for recall and editing, and administrator-managed household notes.
+- Added inline uploads and private downloads for files created in a chat.
+
 ## 0.11.0
 
 - Start in Devices & services and leave the setup window open. Sign in with the Windows helper or Python script, then copy credentials from the verified local page into Home Assistant.

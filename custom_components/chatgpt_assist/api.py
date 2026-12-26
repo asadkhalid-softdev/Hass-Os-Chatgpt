@@ -180,7 +180,14 @@ async def response(
     }
     if reasoning_effort != "default":
         payload["reasoning"] = {"effort": reasoning_effort}
-    if len(json.dumps(payload).encode()) > MAX_INPUT_BYTES:
+    # Preserve the normal conversation budget. Inline attachments are validated
+    # separately on receipt and do not enter the persisted conversation log.
+    added = sum(
+        len(json.dumps(item["content"][1:]).encode())
+        for item in inputs
+        if item.get("role") == "user" and isinstance(item.get("content"), list)
+    )
+    if added > 3_900_000 or len(json.dumps(payload).encode()) > MAX_INPUT_BYTES + added:
         raise ModelError("Conversation is too long. Start a new conversation.")
     try:
         async with session.post(

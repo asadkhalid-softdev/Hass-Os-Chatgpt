@@ -60,6 +60,14 @@ The Clear history action removes the selected user/account’s saved messages/co
 
 A pinned, locally bundled Marked lexer parses Markdown into tokens. An allowlisted DOM renderer formats tables, lists, headings and text without interpreting model output as HTML. Entity references alone are decoded, then inserted as text nodes. Renderer nesting/token limits and a plain-text fallback protect malformed responses; no message HTML, scripts or image embeds are executed. Code blocks are text. Clickable links allow only credential-free HTTP(S), open with `noopener noreferrer`, and never fetch remotely inside HA. Python permission tests and browser tests cover ownership, context reset, injection, key handling, request deduplication, identity changes and mobile layout.
 
+## Memory and files
+
+Opt-in memories are stored in `.storage/chatgpt_assist.memories` per entry and HA user. Administrators manage shared household notes. Recalled notes and tool results are sent to OpenAI. Automatic saving preferences guide the model by instruction. Disable memory to remove its tools and automatic recall. Clear history separately to remove conversational references. Entry removal deletes the entry's memory store records.
+
+Uploads are sent inline through HA for the current request and its tool rounds. The transcript retains attachment metadata and may contain quoted data. Treat documents as untrusted. Prompt instructions cannot guarantee protection from indirect prompt injection. Use an assistant with minimal permissions for document review.
+
+Generated downloads are stored with their messages in sidebar history. The authenticated WebSocket checks ownership and access on retrieval. File names never choose filesystem paths. Clearing or trimming messages removes their downloads from chat. Local downloads, traces, provider data and backups have separate lifetimes.
+
 ## Sensor history
 
 History access defaults off and uses explicit sensor/binary-sensor grants. Queries require an active authenticated user with entity read permission, use read-only Core Recorder APIs and return state/timestamp or numeric statistic fields without arbitrary attributes. Actor and grant permissions are checked again after reads and before forwarding old tool results. Historical data is sent to the selected ChatGPT account and can remain in private sidebar history or HA traces; revoking access does not erase existing records. Time windows and output are bounded; the underlying Recorder API may still materialize many readings per hourly raw chunk. See [history limits](docs/HISTORY.md).

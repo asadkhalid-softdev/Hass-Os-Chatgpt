@@ -30,8 +30,13 @@ async def async_setup_entry(hass, entry: ChatGPTConfigEntry, async_add_entities)
 def inputs_from_log(chat_log) -> list[dict]:
     """Preserve full Responses output (including encrypted reasoning) locally."""
     result = []
-    for item in chat_log.content:
+    # Memory tools are transient. A later turn must re-query the current store
+    # instead of replaying an old, possibly deleted, private search result.
+    last_user = max((i for i, item in enumerate(chat_log.content) if item.role == "user"), default=-1)
+    for index, item in enumerate(chat_log.content):
         if isinstance(item, conversation.ToolResultContent):
+            if index < last_user and item.tool_name.startswith("memory_"):
+                continue
             if hasattr(item, "result"):
                 data = item.result.data
                 if item.result.error:
@@ -46,7 +51,15 @@ def inputs_from_log(chat_log) -> list[dict]:
                 }
             )
         elif isinstance(item, conversation.AssistantContent) and isinstance(item.native, dict):
-            result.extend(item.native["output"])
+            result.extend(
+                call
+                for call in item.native["output"]
+                if not (
+                    index < last_user
+                    and call.get("type") == "function_call"
+                    and str(call.get("name")).startswith("memory_")
+                )
+            )
         elif item.content:
             result.append(
                 {"role": "developer" if item.role == "system" else item.role, "content": item.content}
@@ -207,11 +220,26 @@ class ChatGPTConversation(conversation.ConversationEntity):
                 await logs_access.authorize(user_input.context.user_id)
             except LogsError as err:
                 return self._error(user_input, chat_log, str(err) + " Clear message history before retrying.")
+        from .chat_tools import augment, capabilities
+        from .memory import MemoryErrorResponse
+
+        try:
+            extra, instructions, notes = await capabilities(
+                self.hass, self.entry, user_input.context.user_id, user_input.text
+            )
+        except MemoryErrorResponse as err:
+            return self._error(user_input, chat_log, str(err))
+        turn = next((tool.turn for tool in extra if tool.name == "create_file"), None)
+        # Core can reuse the previous API and prompt. Rebuild them because file
+        # tools belong to one reply and memory grants can change between turns.
+        if isinstance(chat_log, conversation.ChatLog):
+            chat_log.llm_api = None
         await chat_log.async_provide_llm_data(
             user_input.as_llm_context(DOMAIN),
             (
-                ConfigurationAPI(self.hass, self.entry)
-                if self.entry.options.get("administration")
+                ConfigurationAPI(self.hass, self.entry, extra)
+                if extra
+                or self.entry.options.get("administration")
                 or self.entry.options.get("history_access")
                 or logs_available
                 else [llm.LLM_API_ASSIST]
@@ -219,6 +247,7 @@ class ChatGPTConversation(conversation.ConversationEntity):
                 else None
             ),
             DEFAULT_PROMPT
+            + instructions
             + (
                 "\n" + SEARCH_PROMPT
                 if self.entry.options.get("web_search", False)
@@ -233,7 +262,7 @@ class ChatGPTConversation(conversation.ConversationEntity):
                 {
                     "type": "namespace",
                     "name": NAMESPACE,
-                    "description": "Home Assistant device tools, sensor history, administrator logs and configuration operations.",
+                    "description": "Available Home Assistant tools, including any enabled memories and sidebar file downloads.",
                     "tools": [
                         {
                             "type": "function",
@@ -261,7 +290,7 @@ class ChatGPTConversation(conversation.ConversationEntity):
                     account.session,
                     await account.access_token(),
                     self.entry.options["model"],
-                    inputs_from_log(chat_log),
+                    augment(inputs_from_log(chat_log), notes, turn),
                     tools,
                     **reasoning_options,
                 )
@@ -291,6 +320,8 @@ class ChatGPTConversation(conversation.ConversationEntity):
             # HA attaches the user's original Context and enforces Assist exposure/intents.
             async for _result in chat_log.async_add_assistant_content(content):
                 pass
+            if any(call.tool_name in {"memory_save", "memory_update", "memory_delete"} for call in calls):
+                notes = []
         raise ModelError("ChatGPT exceeded the action limit.")
 
     @staticmethod

@@ -762,7 +762,8 @@ class ConfigurationTool(llm.Tool):
 class ConfigurationAPI(llm.API):
     """Per-entry tools; never register administration globally with Assist or MCP."""
 
-    def __init__(self, hass, entry):
+    def __init__(self, hass, entry, extra_tools=()):
+        self.extra_tools = extra_tools
         super().__init__(hass=hass, id=f"{DOMAIN}_{entry.entry_id}", name="ChatGPT Home Assistant tools")
         self.entry = entry
 
@@ -771,6 +772,7 @@ class ConfigurationAPI(llm.API):
         if self.entry.options.get("control"):
             instance = await llm.async_get_api(self.hass, llm.LLM_API_ASSIST, llm_context)
         tools = list(instance.tools) if instance else []
+        tools.extend(self.extra_tools)
         if self.entry.options.get("administration"):
             tools.extend(
                 ConfigurationTool(self.entry.runtime_data.administration, op)
