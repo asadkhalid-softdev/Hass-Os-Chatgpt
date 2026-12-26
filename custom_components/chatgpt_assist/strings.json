@@ -4,9 +4,9 @@
     "step": {
       "user": {
         "title": "Continue with ChatGPT",
-        "description": "Run scripts/chatgpt_login.py on the computer running your browser. Sign in to ChatGPT and authorize plan usage, then paste the protected credential file JSON here. Use HTTPS to access Home Assistant. Credentials are saved locally by Home Assistant. See the installation guide for details.",
+        "description": "Keep this window open over HTTPS. On the same computer, [download the Windows helper](https://github.com/asadkhalid-softdev/hass-os-chatgpt/releases/download/v0.11.0/ChatGPT-Assist-Login.exe) or [run the Python helper on macOS, Linux or Windows](https://github.com/asadkhalid-softdev/hass-os-chatgpt/blob/v0.11.0/README.md#2-connect-your-chatgpt-account).\n\n1. Run the helper and sign in with ChatGPT in your browser.\n2. Select **Copy credentials** on the success page.\n3. Return here, paste below and select **Submit**. Clear your clipboard afterward.\n\nUse only your own Home Assistant. Never share this JSON. You can also paste the contents of your protected account file.",
         "data": {
-          "credentials": "Protected credential file JSON"
+          "credentials": "Credential JSON"
         }
       },
       "model": {

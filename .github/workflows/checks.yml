@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r scripts/requirements.txt pytest pytest-asyncio
-      - run: python -m pytest -q tests/test_login_storage.py tests/test_auth_transport.py
+      - run: python -m pytest -q tests/test_login_storage.py tests/test_auth_transport.py tests/test_login_page.py
       - run: python scripts/chatgpt_login.py --help
 
   panel-browser:
@@ -38,8 +38,13 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r scripts/requirements.txt
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - run: node --test tests/frontend/login.test.mjs
       - run: npm run test:panel
         env:
           PANEL_DESKTOP_SCREENSHOT: test-results/desktop.png
@@ -49,3 +54,36 @@ jobs:
         with:
           name: sidebar-panel-screenshots
           path: test-results/
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [tests, windows-helper, panel-browser]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify the release tag
+        run: |
+          $manifest = Get-Content custom_components/chatgpt_assist/manifest.json -Raw | ConvertFrom-Json
+          if ($env:GITHUB_REF_NAME -cne "v$($manifest.version)") { throw 'Tag and manifest disagree' }
+      - run: python -m pip install -r scripts/requirements.txt pyinstaller==6.22.3
+      - run: python -m PyInstaller --onefile --name ChatGPT-Assist-Login --hidden-import jwt --collect-submodules jwt --add-data "scripts/sign_in.html:scripts" --add-data "custom_components/chatgpt_assist/auth.py:custom_components/chatgpt_assist" --add-data "custom_components/chatgpt_assist/const.py:custom_components/chatgpt_assist" --add-data "custom_components/chatgpt_assist/brand/icon.png:custom_components/chatgpt_assist/brand" scripts/chatgpt_login.py
+      - name: Check the executable and generate its checksum
+        run: |
+          ./dist/ChatGPT-Assist-Login.exe --help
+          if ($LASTEXITCODE) { throw 'Helper smoke test failed' }
+          $hash = (Get-FileHash dist/ChatGPT-Assist-Login.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  ChatGPT-Assist-Login.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          $notes = (Get-Content CHANGELOG.md -Raw -Encoding utf8 -ErrorAction Stop) -split '(?m)^## '
+          if (-not $notes[1].StartsWith($env:GITHUB_REF_NAME.Substring(1) + "`n")) { throw 'Check release notes' }
+          $notes[1].Substring($notes[1].IndexOf("`n")).Trim() | Set-Content -Encoding utf8 notes.md
+      - name: Publish the verified tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$env:GITHUB_REF_NAME" --verify-tag --title "ChatGPT Assist $env:GITHUB_REF_NAME" --notes-file notes.md dist/ChatGPT-Assist-Login.exe dist/SHA256SUMS.txt

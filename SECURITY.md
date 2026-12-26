@@ -8,6 +8,8 @@ The HA admin config flow imports credentials and checks the access token's signa
 
 Only Home Assistant's built-in Assist API is offered to the model. Available names and schemas are checked before dispatch. HA carries the original user's Context and controls entity exposure and supported intents. This integration provides no arbitrary service, filesystem, configuration or code execution tools. It does not add a separate per-user entity authorization layer; use HA's Assist exposure controls and treat selecting this conversation agent as granting access to the exposed home.
 
+The helper serves a one-time transfer on the browser computer. The callback document contains a random capability. Only a same-origin POST carrying that capability can receive the verified JSON after protected storage succeeds. Responses prohibit caching and framing. The page hides JSON by default and clears it after five minutes or on navigation. This does not revoke the tokens or clear the OS clipboard, clipboard history or the protected file. Use a trusted browser and turn off clipboard sync and history before copying.
+
 ## Credential lifecycle
 
 On Unix, helper files are atomically written with mode 0600; new directories use 0700. On Windows, the helper applies a protected DACL containing only the current account before writing any credential content, checks the resulting ACL, then atomically replaces the destination file. Failure to set or verify the ACL stops the write. This requires NTFS and the helper-only pywin32 dependency. An existing parent directory's permissions are the user's responsibility. Retained credentials allow later authorization of the same registration; the helper never refreshes the HA session.

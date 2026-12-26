@@ -26,6 +26,7 @@ configuration.yaml
 *.log*
 *.tar*
 *.bak
+ChatGPT-Assist-Login.spec
 dist/
 build/
 .coverage

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import importlib.util
 import json
 import os
@@ -28,7 +29,7 @@ import aiohttp
 from aiohttp import web
 
 # Load only shared OAuth modules, bypassing the HA package initializer.
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
 PACKAGE = "_chatgpt_oauth"
 spec = importlib.util.spec_from_file_location(
     PACKAGE,
@@ -117,31 +118,76 @@ async def login(args) -> None:
     # Persist before authorization; keep it separate from account registrations.
     atomic_private_write(host_path, {"id": host_id})
     completed = asyncio.get_running_loop().create_future()
+    delivered = asyncio.Event()
+    verified = asyncio.get_running_loop().create_future()
+    transfer = secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(32)
+    icon = (ROOT / "custom_components/chatgpt_assist/brand/icon.png").read_bytes()
+    page = (
+        (ROOT / "scripts/sign_in.html")
+        .read_text(encoding="utf-8")
+        .replace("__ICON__", base64.b64encode(icon).decode())
+        .replace("__NONCE__", nonce)
+        .replace("__TRANSFER__", transfer)
+    )
+    headers = {
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Content-Security-Policy": (
+            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; "
+            f"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:; connect-src 'self'"
+        ),
+    }
     pending = {}
 
     async def callback(request):
-        if request.host != pending["host"]:
-            return web.Response(status=400, text="Invalid callback host.")
-        values = parse_qs(request.query_string)
-        if any(len(v) != 1 for v in values.values()):
+        if (
+            request.host != pending.get("host")
+            or request.headers.get("Sec-Fetch-Dest", "document") != "document"
+        ):
+            return web.Response(status=400, text="Invalid callback.")
+        values = request.query
+        if any(len(values.getall(k)) != 1 for k in values):
             return web.Response(status=400, text="Duplicate callback parameters.")
-        query = {k: v[0] for k, v in values.items()}
-        if not secrets.compare_digest(query.get("state", ""), pending["attempt"]["state"]):
+        query = dict(values)
+        if not secrets.compare_digest(query.get("state", "").encode(), pending["attempt"]["state"].encode()):
             return web.Response(status=400, text="Invalid sign-in state.")
         if completed.done():
             return web.Response(status=409, text="Callback already used.")
         completed.set_result(query)
-        return web.Response(
-            text="Sign-in received. Return to the terminal to check the result.",
-            headers={
-                "Cache-Control": "no-store",
-                "Referrer-Policy": "no-referrer",
-                "Content-Security-Policy": "default-src 'none'",
-            },
+        return web.Response(text=page, content_type="text/html", headers=headers)
+
+    async def credentials(request):
+        # Only the original callback document holds this single-use capability.
+        nonlocal transfer
+        if (
+            not transfer
+            or not completed.done()
+            or request.host != pending.get("host")
+            or request.headers.get("Origin") != f"http://{request.host}"
+            or not secrets.compare_digest(request.headers.get("X-Transfer", "").encode(), transfer.encode())
+        ):
+            return web.Response(status=403, headers=headers)
+        transfer = None
+        record = await asyncio.shield(verified)
+        response = (
+            web.json_response(record, headers=headers)
+            if record
+            else web.Response(status=400, headers=headers)
         )
+        try:
+            await response.prepare(request)
+            await response.write_eof()
+        finally:
+            delivered.set()
+        return response
 
     app = web.Application(client_max_size=8192)
-    app.router.add_get("/auth/callback", callback)
+    app.router.add_get("/auth/callback", callback, allow_head=False)
+    app.router.add_post("/credentials", credentials)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     try:
@@ -171,10 +217,19 @@ async def login(args) -> None:
         async with aiohttp.ClientSession() as session:
             record = await exchange(session, attempt, query, host_id, saved)
         atomic_private_write(path, record)
+        verified.set_result(record)
         print(f"Sign-in verified. Protected credentials saved to: {path}")
-        print("Import this file's JSON into ChatGPT Assist in Home Assistant over HTTPS.")
+        print("Choose Copy credentials in your browser and paste into Home Assistant over HTTPS.")
         print("After import, let Home Assistant own refreshes. Do not share or log this file.")
     finally:
+        if not verified.done():
+            verified.set_result(None)
+        if completed.done() and not completed.cancelled():
+            # A script-disabled browser can still use the protected file.
+            try:
+                await asyncio.wait_for(delivered.wait(), 10)
+            except TimeoutError:
+                pass
         await runner.cleanup()
 
 

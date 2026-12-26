@@ -6,7 +6,9 @@ Both Home Assistant and the computer running the helper need HTTPS access to `au
 
 ## Complete ChatGPT OAuth on your browser's computer
 
-Keep the entire repository available on this computer, including `scripts/` and `custom_components/`. The helper shares the integration's OAuth validation code.
+Open **Settings → Devices & services → Add integration → ChatGPT Assist** over HTTPS first. Leave the Credential JSON form open. On Windows x64, you can [download the standalone helper](https://github.com/asadkhalid-softdev/hass-os-chatgpt/releases/download/v0.11.0/ChatGPT-Assist-Login.exe) and launch it instead of running the following command. The executable is unsigned. Compare the output of `Get-FileHash .\ChatGPT-Assist-Login.exe -Algorithm SHA256` with [SHA256SUMS.txt](https://github.com/asadkhalid-softdev/hass-os-chatgpt/releases/download/v0.11.0/SHA256SUMS.txt) to check the download.
+
+For the Python option, keep the entire repository available on this computer, including `scripts/` and `custom_components/`. The helper shares the integration's OAuth validation code.
 
 With `uv`, run this **single line** from the repository directory. It works in PowerShell and Bash; the script declares its own dependencies and skips project discovery:
 
@@ -18,7 +20,7 @@ The helper supports Python 3.12 or newer. Requesting 3.12 also works with older 
 
 If you prefer a virtual environment, install `scripts/requirements.txt` and run `scripts/chatgpt_login.py` with that environment's Python.
 
-A browser opens the OpenAI authorization page. Sign in, select the intended workspace if requested, and authorize the app to use your ChatGPT plan. The page redirects to `http://127.0.0.1:<port>/auth/callback`. Return to the terminal and wait for **Sign-in verified**. The helper has a five-minute timeout and prints no tokens.
+A browser opens the OpenAI authorization page. Sign in, select the intended workspace if requested, and authorize the app to use your ChatGPT plan. The page redirects to `http://127.0.0.1:<port>/auth/callback`. On **You’re signed in**, select **Copy credentials**. Return to the open Home Assistant form and paste the JSON. If copying is blocked, select **Show JSON** and copy the selected text. The helper allows five minutes for sign-in. The verified page clears its contents after five more minutes. Closing the helper window after successful verification is normal.
 
 If the browser does not open:
 
@@ -28,7 +30,9 @@ uv run --python 3.12 --script scripts/chatgpt_login.py --no-browser
 
 Open the printed URL in a browser on the **same computer**. In WSL, Windows-to-WSL localhost forwarding must work; if it does not, use a Linux/macOS desktop browser or fix forwarding. Do not run the helper inside the HA server or a remote SSH session unless the browser and callback listener share working loopback networking.
 
-On Windows, use a local NTFS folder in your user profile, not a shared/FAT drive. The default account file is `%USERPROFILE%\.config\chatgpt-assist\chatgpt-account.json`. After sign-in, open it in PowerShell with:
+## Protected file fallback
+
+If the page expired or closed, use the saved file. On Windows, use a local NTFS folder in your user profile, not a shared/FAT drive. The default account file is `%USERPROFILE%\.config\chatgpt-assist\chatgpt-account.json`. After sign-in, open it in PowerShell with:
 
 ```powershell
 notepad "$HOME\.config\chatgpt-assist\chatgpt-account.json"
@@ -56,7 +60,7 @@ Running against an existing account file reauthorizes its saved registration. To
 1. Access the HA UI over your secure HTTPS connection as an administrator.
 2. Go to **Settings → Devices & services → Add integration**.
 3. Search for **ChatGPT Assist**. If absent, verify the path, restart, and reload the browser.
-4. Open the protected account JSON locally in a trusted editor, copy its complete contents, and paste into **Protected credential file JSON**. Submit.
+4. Paste the complete JSON from **Copy credentials** or the protected account file into **Credential JSON**. Submit.
 5. Select one of the models returned for your ChatGPT account. Submit.
 6. Clear your clipboard, close the credential editor, and keep any retained file in a private directory. Delete temporary transferred copies and disable clipboard history/sync for this transfer.
 
@@ -89,7 +93,7 @@ No real device/account verification was performed during development. Complete t
 
 ## Reauthenticate or change accounts
 
-Use the existing helper account file to reauthorize the **same** registration. Download HA diagnostics to find its nonsecret `host_id`, then use:
+Run the helper on the original computer using the saved account file to reauthorize the **same** registration. For explicit host selection, use the source helper. Download HA diagnostics to find its nonsecret `host_id`, then use:
 
 ```bash
 uv run --python 3.12 --script scripts/chatgpt_login.py --host-id urn:uuid:YOUR_HA_HOST_ID

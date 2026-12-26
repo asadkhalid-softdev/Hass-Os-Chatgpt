@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChatGPT Assist · Connect Home Assistant</title>
+<link rel="icon" href="data:,">
+<style nonce="__NONCE__">
+* {box-sizing:border-box}
+body {margin:0; background:#f3f8f8; color:#123440; font:17px/1.55 system-ui,sans-serif}
+main {max-width:570px; margin:clamp(28px,11vh,120px) auto; padding:0 24px}
+header, .row {display:flex; align-items:center; gap:12px}
+header {font-weight:650; margin-bottom:36px}
+.row {justify-content:space-between}
+h1 {font-size:clamp(30px,5vw,41px); line-height:1.13; letter-spacing:-.04em; margin:0}
+p {margin:16px 0 24px}
+section {padding:18px; border:1px solid #b5cecf; border-radius:14px; background:white}
+button {border:none; cursor:pointer; color:#00665f; padding:6px; background:none; font:600 15px system-ui}
+button:hover {text-decoration:underline}
+#copy {background:#006b64; color:white; width:100%; padding:14px; border-radius:8px; font-size:17px}
+#copy:hover {background:#00554f}
+textarea {width:100%; border:0; resize:none; height:36px; margin:12px 0; font:18px/1.55 monospace; color:inherit}
+textarea.open {font-size:14px; height:138px; overflow-wrap:anywhere}
+small,footer {font-size:14px; color:#446169}
+footer {margin-top:20px}
+#status:not(:empty) {display:block; margin-top:12px}
+#clear {padding:6px 0}
+</style>
+<main>
+<header><img width="40" height="40" alt="" src="data:image/png;base64,__ICON__">ChatGPT Assist</header>
+<h1 id="title" aria-live="polite">Verifying sign-in…</h1>
+<p id="guide">Keep this tab open while the helper verifies your account.</p>
+<noscript>Enable JavaScript and try again, or import your protected account file.</noscript>
+<section hidden id="box">
+<div class="row"><label for="json">Credential JSON</label><button id="show" aria-expanded="false" aria-controls="json">Show JSON</button></div>
+<textarea id="json" readonly autocomplete="off" spellcheck="false" translate="no"></textarea>
+<button id="copy">Copy credentials</button>
+<small role="status" id="status"></small>
+</section>
+<footer hidden id="footer">
+Only paste these credentials into your own Home Assistant over HTTPS. Clear your clipboard after submitting.
+<div class="row"><span id="time"></span><button id="clear">Clear page</button></div>
+</footer>
+</main>
+<script nonce="__NONCE__">
+"use strict";
+history.replaceState(null, "", "/");
+window.opener = null;
+const el = id => document.getElementById(id);
+let data = "", deadline = 0, timer, closedPage = false;
+function hide() {
+  el("json").value = data ? "••••••••••••••••••••" : "";
+  el("json").className = "";
+  el("show").textContent = "Show JSON";
+  el("show").setAttribute("aria-expanded", "false");
+}
+function finish(title, message) {
+  closedPage = true;
+  clearInterval(timer);
+  data = "";
+  hide();
+  el("box").hidden = el("footer").hidden = true;
+  el("title").textContent = title;
+  el("guide").textContent = message;
+}
+function clearPage() {
+  finish("Credentials cleared", "This page no longer shows your credentials. Clear your clipboard after pasting. To copy again, run the helper or use your protected account file.");
+}
+function active() {
+  if (closedPage || !data) return false;
+  const seconds = Math.ceil((deadline - Date.now()) / 1000);
+  if (seconds <= 0) { clearPage(); return false; }
+  el("time").textContent = "Page clears in " + Math.floor(seconds/60) + ":" + String(seconds%60).padStart(2,"0");
+  return true;
+}
+function reveal() {
+  el("json").value = data;
+  el("json").className = "open";
+  el("show").textContent = "Hide JSON";
+  el("show").setAttribute("aria-expanded", "true");
+  el("json").select();
+}
+el("show").onclick = () => {
+  if (active()) el("json").className ? hide() : reveal();
+};
+el("copy").onclick = async () => {
+  if (!active()) return;
+  try {
+    await navigator.clipboard.writeText(data);
+    hide();
+    el("status").textContent = "Copied successfully. Return to Home Assistant and paste.";
+  } catch {
+    el("status").textContent = "Clipboard blocked. Choose Show JSON, then copy the selected text manually.";
+  }
+};
+el("clear").onclick = clearPage;
+window.addEventListener("pagehide", clearPage);
+document.addEventListener("visibilitychange", () => { if (document.hidden) hide(); else active(); });
+async function connect() {
+  try {
+    const response = await fetch("/credentials", {method:"POST", headers:{"X-Transfer":"__TRANSFER__"}, cache:"no-store", credentials:"omit", redirect:"error"});
+    if (!response.ok) throw Error();
+    const text = await response.text();
+    if (closedPage) return;
+    data = text;
+    deadline = Date.now() + 300000;
+    hide();
+    el("title").textContent = "You’re signed in";
+    el("guide").textContent = "Copy your credentials, return to the ChatGPT Assist setup window in Home Assistant, paste into Credential JSON and select Submit.";
+    el("box").hidden = el("footer").hidden = false;
+    active();
+    timer = setInterval(active, 1000);
+  } catch {
+    finish("Couldn’t load credentials", "Check the helper window for errors. Run the helper again or import the protected account file if sign-in succeeded.");
+  }
+}
+connect();
+</script>
+</html>
