@@ -1,0 +1,142 @@
+{
+  "title": "ChatGPT Assist",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Continue with ChatGPT",
+        "description": "Run scripts/chatgpt_login.py on the computer running your browser. Sign in to ChatGPT and authorize plan usage, then paste the protected credential file JSON here. Use HTTPS to access Home Assistant. Credentials are saved locally by Home Assistant. See the installation guide for details.",
+        "data": {
+          "credentials": "Protected credential file JSON"
+        }
+      },
+      "model": {
+        "title": "Choose a ChatGPT model",
+        "description": "Models come from your account. Device access starts disabled. Enable it later in the integration options.",
+        "data": {
+          "model": "Model"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Credentials are invalid, expired, or lack ChatGPT plan permissions. Run the sign-in helper again.",
+      "cannot_connect": "Cannot connect to OpenAI. Check internet access and try again.",
+      "no_models": "No eligible models returned. Check ChatGPT account and workspace permissions.",
+      "invalid_model": "Select an available model."
+    },
+    "abort": {
+      "already_configured": "This account registration is already configured.",
+      "wrong_account": "Sign in with the same ChatGPT account and issued client ID.",
+      "reauth_successful": "ChatGPT account reauthenticated."
+    }
+  },
+  "options": {
+    "step": {
+      "settings": {
+        "title": "ChatGPT Assist options",
+        "description": "Choose a model and capabilities. Expand the permission checklists to select targets. Direct automation updates and administrator log access are off by default. Automation writes still require configuration access and a checked target. Dashboard changes require review. Select all/none refreshes the checklist on Submit; submit again to save.\n\n{discovery_notice}",
+        "data": {
+          "model": "ChatGPT model",
+          "control": "Allow reading and controlling exposed entities",
+          "administration": "Enable configuration administration (administrators only)",
+          "web_search": "Allow internet search",
+          "history_access": "Allow read-only sensor history",
+          "logs_access": "Allow administrator access to all available native logs",
+          "reasoning_effort": "Reasoning effort"
+        },
+        "sections": {
+          "automations": {
+            "name": "Automations",
+            "description": "Select automation IDs. Duplicate IDs can be inspected and edited as individual entries. Existing blueprint inputs may be edited. Direct changes require an authenticated administrator; Select none clears reserved IDs too.",
+            "data": {
+              "select_all_automations": "Select all listed automations",
+              "select_none_automations": "Select none (automations)",
+              "automation_ids": "Allowed automations",
+              "new_automation_ids": "Reserve IDs for new automations (optional, comma separated)",
+              "automation_apply": "Allow direct automation updates and restoration from chat"
+            },
+            "data_description": {
+              "automation_apply": "Off by default. Requested updates can save validated changes and reload automations without a separate approval dialog. Backups and conflict checks remain. Disable to require Configure review."
+            }
+          },
+          "dashboards": {
+            "name": "Dashboards",
+            "description": "Choose existing storage-mode dashboards the assistant may inspect and draft changes for. YAML dashboards are unsupported. Saved unavailable grants remain visible for revocation.",
+            "data": {
+              "select_all_dashboards": "Select all listed dashboards",
+              "select_none_dashboards": "Select none (dashboards)",
+              "dashboard_paths": "Allowed dashboards"
+            }
+          },
+          "sensors": {
+            "name": "Sensor history",
+            "description": "Choose sensors whose recorded readings may be sent to ChatGPT. History requires Recorder and an authenticated user with entity read access. It grants no device control. Missing history cannot be recovered.",
+            "data": {
+              "select_all_history": "Select all listed history sensors",
+              "select_none_history": "Select none (history sensors)",
+              "history_entity_ids": "Allowed sensors for history"
+            }
+          }
+        },
+        "data_description": {
+          "control": "Uses Home Assistant Assist permissions and exposed entities. Device actions can execute without an extra confirmation.",
+          "administration": "Allows selected configuration access. Automation changes may be applied directly from chat; dashboards always require review.",
+          "history_access": "Allows read-only queries for checked history sensors, separately from device control. Requires an authenticated user.",
+          "web_search": "Sends search queries to OpenAI’s hosted tool. Availability depends on the selected model and account.",
+          "logs_access": "Includes Core errors/live/file logs, activity, automation/script traces and native Supervisor, app/plugin and host logs where available. Queried logs are sent to ChatGPT with best-effort credential redaction.",
+          "reasoning_effort": "Controls how much the model thinks before answering, for sidebar chat and Alexa. Lower effort usually replies faster; higher effort can take longer and use more tokens. Model default preserves the provider default. Support depends on model/account: GPT-6.1 Sol does not support None or Minimal. If rejected, choose Model default. Existing response time limits still apply."
+        }
+      },
+      "init": {
+        "title": "ChatGPT Assist",
+        "menu_options": {
+          "settings": "Model and permissions",
+          "review": "Review changes",
+          "alexa": "Alexa voice bridge"
+        }
+      },
+      "review": {
+        "title": "Select a configuration proposal",
+        "description": "Select a draft to review, or select an applied/failed proposal and enable Restore to review its saved backup. Drafts expire after 30 minutes. Applying changes can affect your home.",
+        "data": {
+          "proposal_id": "Proposal",
+          "rollback": "Restore saved backup instead of applying the draft"
+        }
+      },
+      "confirm": {
+        "title": "Review configuration changes",
+        "description": "{operation}\n\n{preview}\n\nFor restoration, the changes shown will be reversed. Review all triggers, conditions, actions, and dashboard settings. Approval applies the complete configuration shown.\n\n{failure}",
+        "data": {
+          "approve": "I have reviewed the configuration and approve this operation"
+        }
+      },
+      "alexa": {
+        "title": "Alexa voice bridge",
+        "description": "Endpoint: your external HTTPS URL + {endpoint}. Enable and save, then open your skill on the Echo you want to pair. It will speak a six-digit pairing code. Reopen these settings, select that same code, and choose the speaker’s Alexa Media Player name. New devices appear first, most recently heard first. Already paired devices show their names. Old discoveries without a code must open the skill again. Codes identify speakers; they do not grant access. Only signed requests from your configured skill and paired account/devices can generate replies. Choose a dedicated non-administrator account. Anyone near a paired Echo can use its permissions and shared sidebar history. Paired devices: {paired}. Selecting an already paired device changes its target. Disable the bridge to revoke voice access. {failure}",
+        "data": {
+          "enabled": "Enable Alexa endpoint",
+          "skill_id": "Alexa skill ID",
+          "user_id": "Run and save voice questions as this HA user",
+          "limit": "Spoken character budget (200–1000; default 450)",
+          "device": "Echo pairing code or paired name",
+          "target": "Alexa Media Player target for this Echo"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not refresh the account model list. The existing model is shown.",
+      "administration_failed": "The operation could not be completed. See the explanation above.",
+      "invalid_automation_id": "Use letters, numbers, underscores or hyphens for each new automation ID (maximum 128 characters).",
+      "conflicting_bulk_selection": "Choose either Select all or Select none for this list, then submit again.",
+      "alexa_invalid": "Could not save Alexa settings. Check the details above.",
+      "invalid_reasoning_effort": "Select an available reasoning effort.",
+      "unsupported_reasoning_effort": "This model does not support the selected reasoning effort. Choose Model default or an available effort."
+    },
+    "abort": {
+      "no_proposals": "No saved proposals are available. Ask the assistant to prepare a configuration change first.",
+      "configuration_applied": "Configuration applied. Automations were reloaded if applicable.",
+      "configuration_restored": "Saved configuration restored.",
+      "alexa_saved": "Alexa settings saved.",
+      "alexa_admin_required": "Alexa settings require an authenticated administrator."
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "domain": "chatgpt_assist",
+  "name": "ChatGPT Assist",
+  "version": "0.10.0",
+  "config_flow": true,
+  "dependencies": [
+    "conversation",
+    "frontend",
+    "panel_custom"
+  ],
+  "requirements": [],
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "codeowners": [],
+  "documentation": "https://github.com/asadkhalid-softdev/hass-os-chatgpt",
+  "after_dependencies": [
+    "recorder",
+    "system_log",
+    "logbook",
+    "trace",
+    "hassio"
+  ],
+  "issue_tracker": "https://github.com/asadkhalid-softdev/hass-os-chatgpt/issues"
+}
