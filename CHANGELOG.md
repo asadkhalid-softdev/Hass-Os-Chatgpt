@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.14.0
+
+- Sign in on a phone with an OpenAI device code. No desktop helper, credential JSON or API key is needed for this mode.
+- On Home Assistant OS, [add the Apps repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fasadkhalid-softdev%2FHass-Os-Chatgpt), install and start **ChatGPT Assist Device Login**, then add a new ChatGPT Assist service. Choose **ChatGPT → Sign in with device code**.
+- Use included Codex usage on personal ChatGPT Plus and Pro plans. Requests pause if included usage cannot be confirmed or credits are available. Supports text, images and permitted Home Assistant tools.
+- Existing services keep their sign-in method. Restart Home Assistant Core after updating and refresh the browser. [Setup instructions](https://github.com/asadkhalid-softdev/Hass-Os-Chatgpt#chatgpt-from-your-phone).
+
 ## 0.13.0
 
 - Sign in using a local callback helper and load models automatically in the initiating tab. Manual JSON import remains available under Advanced.

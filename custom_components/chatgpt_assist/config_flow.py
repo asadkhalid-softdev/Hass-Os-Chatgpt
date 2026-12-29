@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import time
 from uuid import uuid4
 
@@ -24,7 +25,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.storage import Store
 
-from . import openrouter
+from . import codex, openrouter
 from .administration import AdministrationError, scopes
 from .api import ModelError, available_models
 from .auth import AuthError, ConnectionError, exchange, new_attempt, validate_import
@@ -181,7 +182,7 @@ class ChatGPTOptionsFlow(OptionsFlow):
     async def async_step_connect(self, user_input=None):
         entry = self.config_entry
         current = entry.data.get("provider", "chatgpt")
-        providers = ["chatgpt", "openrouter"] if current == "pending" else ["openrouter"]
+        providers = ["chatgpt", "openrouter", "codex"] if current == "pending" else ["openrouter"]
         if current not in ("pending", "openrouter"):
             return self.async_abort(reason="wrong_provider")
         errors = {}
@@ -192,6 +193,18 @@ class ChatGPTOptionsFlow(OptionsFlow):
             try:
                 if provider not in providers:
                     raise ValueError
+                if provider == "codex":
+                    if raw != "begin-device-login" or not (owner := pairing_owner()):
+                        return self.async_abort(reason="pair_failed")
+                    self.owner = owner
+                    self.previous = current
+                    self.device_session = secrets.token_hex(32)
+                    self.deadline = time.monotonic() + 570
+                    try:
+                        self.device_code = await codex.start(self.device_session)
+                    except codex.DeviceError as err:
+                        return self.async_abort(reason="device_" + err.reason)
+                    return await self.async_step_device()
                 if provider == "chatgpt" and raw == "begin-local-pairing":
                     self.owner = pairing_owner()
                     if not self.owner:
@@ -223,7 +236,14 @@ class ChatGPTOptionsFlow(OptionsFlow):
                     vol.Required("provider", default=providers[0]): SelectSelector(
                         SelectSelectorConfig(
                             options=[
-                                {"value": v, "label": "ChatGPT" if v == "chatgpt" else "OpenRouter"}
+                                {
+                                    "value": v,
+                                    "label": {
+                                        "chatgpt": "ChatGPT",
+                                        "openrouter": "OpenRouter",
+                                        "codex": "ChatGPT via Codex (use Open settings)",
+                                    }[v],
+                                }
                                 for v in providers
                             ]
                         )
@@ -232,6 +252,30 @@ class ChatGPTOptionsFlow(OptionsFlow):
                 }
             ),
             errors=errors,
+        )
+
+    async def async_step_device(self, user_input=None):
+        if not self.owner or self.owner != pairing_owner() or time.monotonic() >= self.deadline:
+            return self.async_abort(reason="device_expired")
+        if user_input is not None:
+            action = user_input.get("action")
+            if action not in ("poll", "cancel"):
+                return self.async_abort(reason="pair_failed")
+            try:
+                if action == "cancel":
+                    await codex.call(self.device_session, "delete")
+                    return self.async_abort(reason="device_cancelled")
+                reply = await codex.call(self.device_session, "poll")
+                if not reply.get("waiting"):
+                    self.models = codex.choices(reply)
+                    self.record = {"provider": "codex", "device_session": self.device_session}
+                    return await self.async_step_model()
+            except codex.DeviceError as err:
+                return self.async_abort(reason="device_" + err.reason)
+        return self.async_show_form(
+            step_id="device",
+            data_schema=vol.Schema({vol.Required("action", default="poll"): vol.In(["poll", "cancel"])}),
+            description_placeholders={"code": self.device_code},
         )
 
     async def async_step_pair(self, user_input=None):
@@ -282,7 +326,18 @@ class ChatGPTOptionsFlow(OptionsFlow):
             else:
                 uid = None
                 options = {**entry.options, "model": model, "control": entry.options.get("control", False)}
-                if self.record.get("provider") == "openrouter":
+                if self.record.get("provider") == "codex":
+                    if time.monotonic() >= self.deadline:
+                        return self.async_abort(reason="device_expired")
+                    try:
+                        await codex.call(self.device_session, "commit")
+                        if entry.data.get("provider") != self.previous:
+                            await codex.call(self.device_session, "delete")
+                            return self.async_abort(reason="wrong_provider")
+                    except codex.DeviceError as err:
+                        return self.async_abort(reason="device_" + err.reason)
+                    options.update(model_tools=True, web_search=False, reasoning_effort="default")
+                elif self.record.get("provider") == "openrouter":
                     options.update(
                         model_tools=choices[model]["tools"], web_search=False, reasoning_effort="default"
                     )
@@ -435,7 +490,8 @@ class ChatGPTOptionsFlow(OptionsFlow):
 
     async def async_step_settings(self, user_input=None):
         errors = {}
-        router = getattr(self.config_entry, "data", {}).get("provider") == "openrouter"
+        provider = getattr(self.config_entry, "data", {}).get("provider")
+        router = provider in ("openrouter", "codex")
         selected_model = self.config_entry.options["model"]
         choices, notice = await self.config_entry.runtime_data.administration.choices()
         choices["history"] = history_choices(self.hass, self.config_entry.options)
@@ -491,13 +547,19 @@ class ChatGPTOptionsFlow(OptionsFlow):
                     )
                 return self.async_create_entry(title="", data=options)
         try:
-            token = await self.config_entry.runtime_data.access_token()
+            if provider != "codex":
+                token = await self.config_entry.runtime_data.access_token()
             if router:
-                rows = await openrouter.models(async_get_clientsession(self.hass), token)
+                if provider == "codex":
+                    rows = codex.choices(await codex.call(self.config_entry.data["device_session"], "models"))
+                else:
+                    rows = await openrouter.models(async_get_clientsession(self.hass), token)
                 self.router_models = {m["value"]: m["tools"] for m in rows}
                 models = selectors(rows)
             else:
                 models = await available_models(async_get_clientsession(self.hass), token)
+        except codex.DeviceError as err:
+            return self.async_abort(reason="device_" + err.reason)
         except (ConnectionError, AuthError, ModelError):
             return self.async_abort(reason="router_offline" if router else "models_unavailable")
         section_errors = {}

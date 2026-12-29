@@ -6,7 +6,15 @@ Only administrators can configure a service. Each service has one provider. Add 
 
 Home Assistant stores connection data, including an OpenRouter API key, in its config entry. Protect the host, backups and any HTTP debug logs. Only use HTTPS. OpenRouter requests use fixed endpoints with redirects disabled. Prompts, attachments, recalled memory and tool results can reach OpenRouter and its selected upstream providers. Use a scoped key with a spending limit. Remove or rotate keys at the provider when retiring a service. Local removal does not revoke a remote API key.
 
-## Automatic ChatGPT sign-in
+## ChatGPT device sign-in on Home Assistant OS
+
+The companion app runs Codex under a non-root account. Its private data directory holds Codex account state and may contain local logs. Core stores a random per-service handle in the config entry. Protect both backups. Only the short-lived code reaches the settings page. The flow checks the initiating administrator session, and abandoned attempts expire after ten minutes. Code authorization permits access to the account. Never approve someone else's code.
+
+Core and the app communicate through a root-only Unix socket in the shared folder. The app requires write access to this folder. Trust all apps and administrators with privileged share access because they could replace the socket. There is no inbound network listener or public callback. Chat content, images, tool descriptions and results go to OpenAI. Codex receives an ephemeral read-only thread with shell and web search disabled. Home Assistant validates model-requested tools against the current permissions and schemas.
+
+Remove the service with the app running to delete its local session. If the app is unavailable, its data may remain. Revoke account access separately and protect or delete obsolete backups. See the [app guide](codex_assist/DOCS.md).
+
+## Automatic desktop ChatGPT sign-in
 
 For new services, Home Assistant creates a PKCE verifier, state and nonce. The verifier stays in the options flow. A five-minute attempt is bound to the initiating administrator and HA refresh-token ID. The helper listens only on IPv4 loopback, restricts the OAuth destination and callback, checks the Host and HTTPS Origin and asks the user to confirm the displayed origin. Windows launch links contain a short-lived random ticket. Portable mode binds to the first valid request and requires the same visible confirmation. A link alone cannot authorize an account.
 

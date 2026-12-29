@@ -152,6 +152,13 @@
         "data": {
           "credentials": "One-time sign-in response"
         }
+      },
+      "device": {
+        "title": "ChatGPT device login",
+        "description": "Visit https://auth.openai.com/codex/device and enter {code}. Only enter codes you requested.",
+        "data": {
+          "action": "Check sign-in or cancel"
+        }
       }
     },
     "error": {
@@ -178,7 +185,16 @@
       "invalid_model": "Refresh the model list.",
       "router_offline": "Unable to load OpenRouter models. Check the key and network.",
       "models_unavailable": "Could not load eligible ChatGPT models. Check the connection and permissions.",
-      "pair_failed": "Sign-in failed or expired. Start again from the same administrator session."
+      "pair_failed": "Sign-in failed or expired. Start again from the same administrator session.",
+      "device_offline": "Install and start ChatGPT Assist Device Login in Home Assistant Apps.",
+      "device_expired": "Sign-in expired. Start again.",
+      "device_signed_out": "The Codex session is unavailable.",
+      "device_login": "Enable device code sign-in in ChatGPT security settings and try again.",
+      "device_plan": "Use a personal ChatGPT Plus or Pro plan.",
+      "device_busy": "Device login is busy.",
+      "device_models": "No compatible Codex models found.",
+      "device_server": "The Codex app could not complete the request.",
+      "device_cancelled": "Sign-in cancelled."
     }
   }
 }

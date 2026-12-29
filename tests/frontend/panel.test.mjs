@@ -350,6 +350,10 @@ async function settingsPage(width,provider="pending",admin=true) {
           stage=data.next_step_id;
           return {step_id:stage,data_schema:stage==="settings"?[model,...["control","logs_access","history_access","administration"].map(toggle),{name:"automations",schema:[{name:"automation_ids",default:[]},{name:"new_automation_ids"},toggle("automation_apply")]},{name:"dashboards",schema:[{name:"dashboard_paths",default:[]}]},{name:"sensors",schema:[{name:"history_entity_ids",default:[]}]}]:[]};
         }
+        if(data.provider==="codex"&&data.credentials==="begin-device-login"){
+          return {step_id:"device",data_schema:[],description_placeholders:{code:"DEMO-1234"}};
+        }
+        if(data.action==="poll")return {step_id:"model",data_schema:[model]};
         if(data.provider==="openrouter"&&data.credentials==="dummy"){
           return {step_id:"model",data_schema:[model]};
         }
@@ -362,11 +366,26 @@ async function settingsPage(width,provider="pending",admin=true) {
   },{provider,admin});
   return page
 }
+test("phone sign-in opens the fixed verification page and polls without requesting tokens",async()=>{
+ const page=await settingsPage(390);
+ try{
+   await page.getByRole("button",{name:"Sign in with device code"}).click();
+   await page.getByText("DEMO-1234").waitFor();
+   assert.equal(await page.getByRole("link",{name:/Open ChatGPT/}).getAttribute("href"),"https://auth.openai.com/codex/device");
+   await page.screenshot({path:"test-results/device-login.png"});
+   await page.getByText("Save connection").click();
+   await page.getByText("Saved",{exact:true}).waitFor();
+   assert.deepEqual(await page.evaluate(()=>window.saved),{model:"example/vision"});
+   assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+ }finally{await page.close()}
+});
 test("setup isolates credentials, selects a provider and saves a verified model",async()=>{
  const page=await settingsPage(1220);
  try{
-   await page.getByRole("button",{name:"Sign in with ChatGPT"}).waitFor();
+   await page.getByText("Use a desktop helper").waitFor();
    await page.screenshot({path:"test-results/chatgpt-setup.png"});
+   await page.getByText("Use a desktop helper").click();
+   await page.getByRole("button",{name:"Sign in with ChatGPT"}).waitFor();
    await page.getByText("Advanced · Import credential JSON").click();
    await page.getByLabel("Credential JSON").fill("never reuse");
    await page.getByRole("button",{name:/OpenRouter/}).click();

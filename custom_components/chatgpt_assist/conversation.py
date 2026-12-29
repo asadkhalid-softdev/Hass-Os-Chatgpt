@@ -235,9 +235,11 @@ class ChatGPTConversation(conversation.ConversationEntity):
             )
         except MemoryErrorResponse as err:
             return self._error(user_input, chat_log, str(err))
-        from . import openrouter
+        from . import codex, openrouter
 
-        router = getattr(self.entry, "data", {}).get("provider") == "openrouter"
+        provider = getattr(self.entry, "data", {}).get("provider")
+        device = provider == "codex"
+        router = provider == "openrouter"
         generate = openrouter.response if router else response
         text_only = router and not self.entry.options.get("model_tools", False)
         if text_only:
@@ -265,7 +267,7 @@ class ChatGPTConversation(conversation.ConversationEntity):
             + instructions
             + (
                 "\n" + SEARCH_PROMPT
-                if not router and self.entry.options.get("web_search", False)
+                if not (router or device) and self.entry.options.get("web_search", False)
                 else "\nInternet search is disabled. Do not claim to have performed a new internet lookup."
             ),
             user_input.extra_system_prompt,
@@ -292,7 +294,7 @@ class ChatGPTConversation(conversation.ConversationEntity):
                     ],
                 }
             ]
-        search_enabled = not router and self.entry.options.get("web_search", False)
+        search_enabled = not (router or device) and self.entry.options.get("web_search", False)
         if search_enabled:
             tools.append({"type": "web_search"})
         reasoning_effort = self.entry.options.get("reasoning_effort", "default")
@@ -300,16 +302,21 @@ class ChatGPTConversation(conversation.ConversationEntity):
         seen: set[str] = set()
         for _ in range(MAX_ROUNDS):
             account = self.entry.runtime_data
-            output = (
-                await generate(
+            inputs = augment(inputs_from_log(chat_log), notes, turn)
+            if device:
+                result = await codex.response(
+                    self.entry.data["device_session"], self.entry.options["model"], inputs, tools
+                )
+            else:
+                result = await generate(
                     account.session,
                     await account.access_token(),
                     self.entry.options["model"],
-                    augment(inputs_from_log(chat_log), notes, turn),
+                    inputs,
                     tools,
                     **reasoning_options,
                 )
-            )["output"]
+            output = result["output"]
             text, calls = parse_output(
                 output, allowed, seen, MAX_TOOL_CALLS - len(seen), web_search=search_enabled
             )

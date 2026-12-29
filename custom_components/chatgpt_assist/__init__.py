@@ -49,6 +49,8 @@ class Account:
 
     async def access_token(self) -> str:
         """Persist rotating refresh tokens before exposing the new access token."""
+        if self.tokens.get("provider") == "codex":
+            raise ConnectionError("Device login is managed by the Codex app.")
         if self.tokens.get("provider") == "openrouter":
             return self.tokens["api_key"]
         async with self.lock:
@@ -97,7 +99,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChatGPTConfigEntry) -> b
         if entry.runtime_data.provider == "chatgpt":
             await entry.runtime_data.load()
         await entry.runtime_data.administration.load()
-        await entry.runtime_data.access_token()
+        if entry.runtime_data.provider != "codex":
+            await entry.runtime_data.access_token()
     except ConnectionError as err:
         raise ConfigEntryNotReady(str(err)) from None
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -149,7 +152,20 @@ async def async_remove_entry(hass: HomeAssistant, entry: ChatGPTConfigEntry) -> 
         await bridge.remove_entry(entry.entry_id)
     if backend := hass.data.get(PANEL_KEY):
         await backend.remove_entry(entry.entry_id)
-    if entry.data.get("provider") in ("pending", "openrouter"):
+    if entry.data.get("provider") == "codex":
+        from . import codex
+
+        try:
+            await codex.call(entry.data["device_session"], "delete")
+        except codex.DeviceError:
+            from homeassistant.components.persistent_notification import async_create
+
+            async_create(
+                hass,
+                "Device login app unavailable. Revoke the Codex session in ChatGPT settings. Local app data may remain.",
+                title="ChatGPT Assist",
+            )
+    if entry.data.get("provider") in ("pending", "openrouter", "codex"):
         await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.administration", private=True).async_remove()
         return
     session = async_get_clientsession(hass)

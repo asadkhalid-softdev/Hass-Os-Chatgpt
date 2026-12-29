@@ -85,6 +85,15 @@ const labels = {
   review: "Review changes",
 };
 const errors = {
+  device_offline: "Install and start ChatGPT Assist Device Login in Home Assistant Apps, then try again.",
+  device_plan: "Use a personal ChatGPT Plus or Pro account for device login.",
+  device_expired: "Device sign-in expired. Start a new sign-in.",
+  device_cancelled: "Device sign-in cancelled.",
+  device_login: "Check device code access in ChatGPT security settings, then try again.",
+  device_busy: "The device login app is busy. Please try again.",
+  device_signed_out: "The Codex session is unavailable. Connect a new service.",
+  device_models: "No text and vision models were found for this account.",
+  device_server: "The Codex app could not complete the request. Check that the app is running.",
   invalid_auth: "Check the selected provider and paste fresh credentials.",
   no_models: "No models with text and image input were found. Check your account permissions.",
   cannot_connect: "Could not refresh the provider. Check your network and credentials.",
@@ -128,6 +137,7 @@ export function setup(host, hass, servers, requested) {
   const name = el("label", "Service");
   name.append(chooser);
   rail.append(name, nav, services);
+  const device = server.provider === "codex";
   const pending = server.provider === "pending",
     router = server.provider === "openrouter";
   let provider = router ? "openrouter" : "chatgpt",
@@ -135,6 +145,7 @@ export function setup(host, hass, servers, requested) {
     version = 0,
     active,
     disposed = false;
+  let deviceTimer;
   let pairing = null;
   function beginPairing(launch) {
     if (location.protocol !== "https:") {
@@ -200,6 +211,7 @@ export function setup(host, hass, servers, requested) {
       );
   }
   function reset() {
+    clearTimeout(deviceTimer);
     pairing?.cancel?.();
     pairing = null;
     version++;
@@ -252,9 +264,14 @@ export function setup(host, hass, servers, requested) {
       nav.append(b);
     }
     if (tab === "connect" && !pending && !router) {
-      head("Connection", "This service uses your ChatGPT account.");
+      head(
+        "Connection",
+        device
+          ? "This service uses your ChatGPT subscription through the Codex app."
+          : "This service uses your ChatGPT account.",
+      );
       box.append(
-        el("h2", "ChatGPT connected"),
+        el("h2", device ? "ChatGPT · Device login" : "ChatGPT connected"),
         el(
           "p",
           "To use another provider without sharing chat history or permissions, add a separate service.",
@@ -271,7 +288,8 @@ export function setup(host, hass, servers, requested) {
     box.inert = true;
     chooser.disabled = true;
     nav.inert = true;
-    info(values ? "Checking…" : "");
+    clearTimeout(deviceTimer);
+    if (values?.action !== "poll") info(values ? "Checking…" : "");
     try {
       if (!flow) {
         const menu = await hass.callApi("POST", endpoint, { handler: server.entry_id });
@@ -458,6 +476,46 @@ export function setup(host, hass, servers, requested) {
           ? info("Select a model first.", true)
           : request(data);
       switch (step.step_id) {
+        case "device": {
+          if (values?.action !== "poll") {
+            head(
+              "Authorize this service",
+              "Keep this tab open. Enter this one-time code on OpenAI’s device page.",
+            );
+            const code = el("strong", desc.code);
+            code.style.cssText =
+              "font:600 26px monospace;letter-spacing:2px;user-select:all;overflow-wrap:anywhere";
+            const row = el("div", "", "row");
+            const copy = button("Copy code", async () => {
+              try {
+                await navigator.clipboard.writeText(desc.code);
+                copy.textContent = "Copied";
+              } catch {
+                info("Select the code to copy it.", true);
+              }
+            });
+            row.append(code, copy);
+            const open = link("Open ChatGPT ↗", "https://auth.openai.com/codex/device");
+            open.style.cssText =
+              "border-radius:26px;background:var(--ink);color:var(--bg);text-align:center;padding:12px;text-decoration:none";
+            box.append(
+              row,
+              open,
+              el(
+                "p",
+                "Only enter a code you requested here. Return to this tab after approval to choose a model.",
+              ),
+            );
+            const cancel = button("Cancel", () => request({ action: "cancel" }));
+            cancel.style.justifyContent = "center";
+            box.append(cancel);
+            info("Waiting for authorization…");
+          }
+          deviceTimer = setTimeout(() => {
+            if (version === id && !disposed) request({ action: "poll" });
+          }, 3000);
+          break;
+        }
         case "pair":
           head(
             "Waiting for ChatGPT",
@@ -504,7 +562,47 @@ export function setup(host, hass, servers, requested) {
               }
             }
             const or = provider === "openrouter";
-            box.append(el("h2", or ? "Connect OpenRouter" : "Sign in with ChatGPT"));
+            if (!or) {
+              const guide = el("div");
+              guide.style.cssText =
+                "display:grid;gap:12px;border-bottom:1px solid var(--edge);padding-bottom:22px";
+              const launch = button(
+                "Sign in with device code",
+                () => request({ provider: "codex", credentials: "begin-device-login" }),
+                "primary",
+              );
+              launch.prepend(icon("chatgpt"));
+              launch.style.justifyContent = "center";
+              const install = el("p");
+              install.append(
+                "First time? ",
+                link(
+                  "Add the apps repository ↗",
+                  "https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fasadkhalid-softdev%2FHass-Os-Chatgpt",
+                ),
+                ", then install and start ChatGPT Assist Device Login on Home Assistant OS.",
+              );
+              guide.append(
+                el("h2", "Sign in from your phone"),
+                el(
+                  "p",
+                  "Use the Codex allowance on a personal ChatGPT Plus or Pro plan. No API key or desktop helper.",
+                ),
+                launch,
+                install,
+                el(
+                  "small",
+                  "Enable device code login in ChatGPT security settings. Requests pause if included usage cannot be confirmed or Codex reports available credits.",
+                ),
+              );
+              box.append(guide);
+            }
+            const desktop = el("details");
+            if (or) box.append(el("h2", "Connect OpenRouter"));
+            else {
+              desktop.append(el("summary", "Use a desktop helper"));
+              box.append(desktop);
+            }
             const ol = el("ol"),
               li = el("li");
             if (or) {
@@ -515,20 +613,20 @@ export function setup(host, hass, servers, requested) {
               ol.append(li, el("li", "Paste the key here. OpenRouter bills usage separately."));
             } else {
               const repo = "https://github.com/asadkhalid-softdev/Hass-Os-Chatgpt";
-              box.append(
+              desktop.append(
                 el("p", "Approve access in your browser. This tab will automatically load your models."),
               );
               const sign = button("Sign in with ChatGPT", () => beginPairing(true), "primary");
               sign.prepend(icon("chatgpt"));
               sign.style.justifyContent = "center";
-              box.append(sign);
+              desktop.append(sign);
               const guide = el("div");
               guide.append(el("h2", "First time here?"));
               const windows = el("p");
               windows.append(
                 link(
                   "Download the Windows helper ↗",
-                  repo + "/releases/download/v0.13.0/ChatGPT-Assist-Login.exe",
+                  repo + "/releases/download/v0.14.0/ChatGPT-Assist-Login.exe",
                 ),
                 ", run it once and choose Yes to register sign-in links for this user.",
               );
@@ -546,7 +644,7 @@ export function setup(host, hass, servers, requested) {
                 button("Use a running helper →", () => beginPairing(false)),
               );
               guide.style.cssText = "display:grid;gap:10px";
-              box.append(guide);
+              desktop.append(guide);
             }
             const manual = el("details"),
               body = el("div");
@@ -559,7 +657,7 @@ export function setup(host, hass, servers, requested) {
                   "Choose No when launching the Windows helper or run the Python helper with --manual. Sign in, select Copy credentials and paste below.",
                 ),
               );
-              box.append(manual);
+              desktop.append(manual);
             }
             const container = or ? box : body;
             const label = el("label", or ? "OpenRouter API key" : "Credential JSON"),
@@ -607,12 +705,13 @@ export function setup(host, hass, servers, requested) {
           break;
         case "settings":
           head("Model & access", "Choose what " + server.title + " can see and do.");
-          box.append(el("h2", router ? "OpenRouter" : "ChatGPT"));
+          box.append(el("h2", device ? "ChatGPT · Codex" : router ? "OpenRouter" : "ChatGPT"));
           models();
-          if (!router) dropdown("reasoning_effort", "Reasoning effort");
+          if (!router && !device) dropdown("reasoning_effort", "Reasoning effort");
           box.append(el("h2", "Permissions"));
           toggle("control", "Device control", "Allow actions on entities exposed to Assist.");
-          if (!router) toggle("web_search", "Internet search", "Send web queries through ChatGPT.");
+          if (!router && !device)
+            toggle("web_search", "Internet search", "Send web queries through ChatGPT.");
           toggle("history_access", "Sensor history", "Read past values for selected sensors.");
           toggle(
             "logs_access",

@@ -105,6 +105,7 @@ asyncio.run(h.relay(None))
       }};
       setup(document.querySelector("#settings"),hass,[{title:"Demo",entry_id:"one",provider:"pending"}]);
     },{script,authorize});
+    await page.getByText("Use a desktop helper").click();
     await page.getByText("Use a running helper").click();
     await page.getByText(/Confirm your Home Assistant address/).waitFor({timeout:6000});
     const address=(await lines.next()).value;

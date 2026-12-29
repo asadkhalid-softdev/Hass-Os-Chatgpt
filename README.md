@@ -6,13 +6,14 @@ Use a ChatGPT account or an OpenRouter API key in the Home Assistant sidebar or 
 
 [Detailed setup and troubleshooting](docs/INSTALLATION.md) · [Privacy and security](SECURITY.md) · [Release notes](CHANGELOG.md) · [MIT license](LICENSE)
 
-Choose one provider per service. The ChatGPT route uses [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source). No OpenAI API key is required. Your plan, workspace policy and usage limits determine whether you can authorize requests and which models appear. Messages and requested tool results go to OpenAI. Your existing ChatGPT conversations stay separate. OpenRouter uses its own billing and forwards requests to model providers. You can connect both by adding separate services.
+Choose one provider per service. On Home Assistant OS, you can [sign in on your phone](#chatgpt-from-your-phone) with a device code and use the Codex allowance on your ChatGPT plan. The desktop route uses [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source). No OpenAI API key is required. Your plan, workspace policy and usage limits determine whether you can authorize requests and which models appear. Messages and requested tool results go to OpenAI. Your existing ChatGPT conversations stay separate. OpenRouter uses its own billing and forwards requests to model providers. You can connect both by adding separate services.
 
 ## Before you start
 
 - Home Assistant administrator access, a recent backup and **HTTPS** access to your instance, for example through Home Assistant Cloud. No new public port is needed for sign-in.
 - Either an OpenRouter API key or a ChatGPT account eligible to share plan usage with a locally hosted app.
-- For ChatGPT only, a Windows, macOS or Linux computer with a browser. The source option requires [uv](https://docs.astral.sh/uv/getting-started/installation/). On Windows, use a local NTFS profile. Both the computer and Home Assistant need internet access.
+- For phone sign-in, Home Assistant OS on amd64 or aarch64, the companion app below and a personal ChatGPT Plus or Pro plan.
+- For desktop sign-in, a Windows, macOS or Linux computer with a browser. The source option requires [uv](https://docs.astral.sh/uv/getting-started/installation/). On Windows, use a local NTFS profile. Both the computer and Home Assistant need internet access.
 
 ## 1. Install on Home Assistant
 
@@ -44,7 +45,19 @@ On older installations with HACS, you can instead add the same repository URL un
 1. In Home Assistant over HTTPS, go to **Settings → Devices & services → Add integration → ChatGPT Assist**. If already installed, open the integration and add another entry.
 2. Enter a service name such as “Kitchen assistant” and submit. The new service appears before it has credentials. It becomes a conversation agent after you save the connection.
 3. Under **Services**, select the gear next to the new entry, then **Open settings**. You can also use **Settings** inside the ChatGPT Assist sidebar or open `/chatgpt-assist/settings`. Choose the service at the top.
-4. Follow one of the two paths below. The model picker requires advertised text and image input. OpenRouter models must also offer text output. Models without tool support are marked **Chat only**.
+4. Choose one of the connection methods below. The model picker requires advertised text and image input. OpenRouter models must also offer text output. Models without tool support are marked **Chat only**.
+
+### ChatGPT from your phone
+
+1. On Home Assistant OS, [add this repository to Apps](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fasadkhalid-softdev%2FHass-Os-Chatgpt). To add it manually, open **Settings → Apps → Install app → ⋮ → Repositories** and enter the GitHub URL from step 1. This is separate from installing the integration in Marketplace.
+2. Install **ChatGPT Assist Device Login**, turn on **Start on boot** and start the app. Leave it running for chat. The first install builds a container and can take several minutes.
+3. Enable **Device code authorization** in ChatGPT security settings if needed. On your phone, open the new service's **Connection → ChatGPT → Sign in with device code** in a browser. Keep this tab open.
+4. Tap **Copy code → Open ChatGPT**, check that you are on [OpenAI's device page](https://auth.openai.com/codex/device), enter the code and approve. Only enter codes you requested yourself. Return to the Home Assistant tab. It checks automatically for approval.
+5. Choose a model and tap **Save connection** within nine minutes. Send a test message. You can now configure **Model & access**. If you already have a service using desktop sign-in, create a separate entry for device login. Its history and permissions start fresh.
+
+This mode runs the [Codex app server](https://developers.openai.com/codex/app-server/) on Home Assistant OS. It uses the Codex portion of your personal ChatGPT Plus or Pro plan. It never uses an API key or switches to another provider. Before each model turn, it checks that included usage is allowed and blocks requests if credit status is unknown or credits are available. This is a preflight check. OpenAI controls final metering and limits can change during a request. See [Codex pricing](https://developers.openai.com/codex/pricing/).
+
+Device mode supports text, images, text attachments and enabled Home Assistant tools. Web search, PDF input and custom reasoning effort are unavailable in this mode. See [app security and troubleshooting](codex_assist/DOCS.md).
 
 ### OpenRouter
 
@@ -54,13 +67,13 @@ On older installations with HACS, you can instead add the same repository URL un
 
 ### Connect your ChatGPT account
 
-1. Open Home Assistant over HTTPS on a desktop browser and select **ChatGPT**. Keep the settings tab open. Run the helper on the same computer as your browser.
+1. Open Home Assistant over HTTPS on a desktop browser and select **ChatGPT → Use a desktop helper**. Keep the settings tab open. Run the helper on the same computer as your browser.
 
 2. Choose a launch method.
 
-   **Windows x64** — [Download the v0.13.0 helper](https://github.com/asadkhalid-softdev/hass-os-chatgpt/releases/download/v0.13.0/ChatGPT-Assist-Login.exe). Run it once and choose **Yes** to register the sign-in link for your Windows user. The executable is unsigned. Select **Sign in with ChatGPT** in the settings tab and allow the browser to open the helper.
+   **Windows x64** — [Download the v0.14.0 helper](https://github.com/asadkhalid-softdev/hass-os-chatgpt/releases/download/v0.14.0/ChatGPT-Assist-Login.exe). Run it once and choose **Yes** to register the sign-in link for your Windows user. The executable is unsigned. Select **Sign in with ChatGPT** in the settings tab and allow the browser to open the helper.
 
-   **macOS, Linux or portable Windows** — [Install uv](https://docs.astral.sh/uv/getting-started/installation/), extract the [source ZIP](https://github.com/asadkhalid-softdev/hass-os-chatgpt/archive/refs/tags/v0.13.0.zip), and run this command from the directory containing both `scripts` and `custom_components`. Leave the terminal open and select **Use a running helper**.
+   **macOS, Linux or portable Windows** — [Install uv](https://docs.astral.sh/uv/getting-started/installation/), extract the [source ZIP](https://github.com/asadkhalid-softdev/hass-os-chatgpt/archive/refs/tags/v0.14.0.zip), and run this command from the directory containing both `scripts` and `custom_components`. Leave the terminal open and select **Use a running helper**.
 
    ```sh
    uv run --python 3.12 --script scripts/chatgpt_login.py --listen
@@ -86,7 +99,7 @@ If the integration is missing, restart Home Assistant and check the installation
 
 ## Updating an existing installation
 
-Install the update in **Settings → Updates** or replace the integration directory for a manual installation. Restart Home Assistant Core to load the updated integration, then refresh your browser. A full host reboot is unnecessary. Existing connections keep their credentials. Download the new helper only for a new sign-in or reauthentication. Changing just the desktop helper needs no Home Assistant restart.
+Install the update in **Settings → Updates** or replace the integration directory for a manual installation. Restart Home Assistant Core to load the updated integration, then refresh your browser. A full host reboot is unnecessary. Existing connections keep their credentials. Device login users update the companion app separately under **Settings → Apps**. The desktop helper is only needed for desktop sign-in or reauthentication. Changing just the desktop helper needs no Home Assistant restart.
 
 ## Optional features
 
