@@ -74,3 +74,53 @@ async def test_callback_transfer(tmp_path, monkeypatch, capsys, outcome):
             with pytest.raises(helper.AuthError if outcome == "denied" else OSError):
                 await task
     assert "fixture-only" not in capsys.readouterr().out
+
+
+def test_launch_links_and_destinations(monkeypatch):
+    stamp = 1700000000000
+    monkeypatch.setattr(helper.time, "time", lambda: stamp / 1000)
+    ticket = "a" * 64
+    assert helper.launch_ticket(f"chatgpt-assist://pair/{stamp}/{ticket}") == ticket
+    for bad in [
+        f"chatgpt-assist://pair/{stamp - 100000}/{ticket}",
+        f"chatgpt-assist://pair/{stamp}/{ticket}?url=https://example.com",
+        "https://example.com",
+    ]:
+        with pytest.raises(helper.AuthError):
+            helper.launch_ticket(bad)
+    url = helper.new_attempt("urn:uuid:" + str(helper.uuid4()), helper.CALLBACK)["url"]
+    for bad in [
+        url.replace("auth.openai.com", "example.com"),
+        url + "&state=extra",
+        url.replace("14551", "14552"),
+        url + "&id_token_hint=example",
+    ]:
+        with pytest.raises(ValueError):
+            helper.authorize_url(bad)
+
+
+async def test_bound_pairing_and_cancellation(monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    ticket = "b" * 64
+    event = asyncio.Event()
+    started = []
+    monkeypatch.setattr(helper.webbrowser, "open", lambda url: started.append(url) or True)
+    attempt = helper.new_attempt("urn:uuid:" + str(helper.uuid4()), helper.CALLBACK)
+    async with TestClient(TestServer(helper.pairing_app(ticket, event))) as client:
+        for host, origin, cap, status in [
+            (helper.LOOP, "https://home.example", "x" * 64, 403),
+            ("wrong", "https://home.example", ticket, 403),
+            (helper.LOOP, "http://home.example", ticket, 403),
+            (helper.LOOP, "https://home.example", ticket, 202),
+            (helper.LOOP, "https://other.example", ticket, 403),
+        ]:
+            reply = await client.post(
+                "/pair", headers={"Host": host, "Origin": origin, "X-Pair": cap}, json=attempt["url"]
+            )
+            assert reply.status == status
+        assert len(started) == 1
+        headers = {"Host": helper.LOOP, "Origin": "https://home.example", "X-Pair": ticket}
+        assert (await client.post("/pair", headers=headers, json="cancel")).status == 204
+        assert event.is_set()
+        assert (await client.post("/pair", headers=headers, json=attempt["url"])).status == 403

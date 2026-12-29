@@ -1,12 +1,24 @@
 # Security model
 
-## Trust boundaries
+## Provider separation
+
+Only administrators can configure a service. Each service has one provider. Add a separate service to change providers so existing sidebar histories, memories and permissions remain separate. The settings view uses Home Assistant's options API. It clears the credential input on submission, never populates it with a saved value and does not persist credentials in browser storage.
+
+Home Assistant stores connection data, including an OpenRouter API key, in its config entry. Protect the host, backups and any HTTP debug logs. Only use HTTPS. OpenRouter requests use fixed endpoints with redirects disabled. Prompts, attachments, recalled memory and tool results can reach OpenRouter and its selected upstream providers. Use a scoped key with a spending limit. Remove or rotate keys at the provider when retiring a service. Local removal does not revoke a remote API key.
+
+## Automatic ChatGPT sign-in
+
+For new services, Home Assistant creates a PKCE verifier, state and nonce. The verifier stays in the options flow. A five-minute attempt is bound to the initiating administrator and HA refresh-token ID. The helper listens only on IPv4 loopback, restricts the OAuth destination and callback, checks the Host and HTTPS Origin and asks the user to confirm the displayed origin. Windows launch links contain a short-lived random ticket. Portable mode binds to the first valid request and requires the same visible confirmation. A link alone cannot authorize an account.
+
+The browser relays the single-use authorization code through the original settings flow. Home Assistant performs the token exchange and validates the signed identity and access grant before listing models. The automatic path does not write a desktop credentials file. Trust the browser, host and local programs. Never approve an unfamiliar site. Signing in grants that site access to ChatGPT plan usage. Avoid HTTP debug logging and sharing browser traces.
+
+## Manual sign-in and trust boundaries
 
 The local helper obtains a public-client OAuth grant using random state, OIDC nonce and S256 PKCE. Its HTTP callback binds only to 127.0.0.1, checks Host and state, rejects duplicate query fields and consumes the callback once. Access logs are disabled. ID tokens are verified using OpenAI's fixed HTTPS JWKS endpoint, with RS256, issuer, audience, expiry, required claims and nonce checks. JWT time checks allow a fixed 30-second clock-skew tolerance; larger differences remain errors. Returning sign-in must retain client ID and signed subject. No OAuth client secret or ChatGPT password is collected.
 
-The HA admin config flow imports credentials and checks the access token's signature, resource audience, issuer, expiry, client registration, subject and scopes. Token/JWKS/API endpoints are fixed; HTTP redirects are disabled. The browser helper and HA exchange no unauthenticated network messages. Transfer must use a secure HA UI connection; the integration cannot enforce your reverse proxy's TLS configuration.
+The HA admin config flow imports credentials and checks the access token's signature, resource audience, issuer, expiry, client registration, subject and scopes. Token/JWKS/API endpoints are fixed; HTTP redirects are disabled. Manual import uses the authenticated administrator form. Transfer must use a secure HA UI connection; the integration cannot enforce your reverse proxy's TLS configuration.
 
-Only Home Assistant's built-in Assist API is offered to the model. Available names and schemas are checked before dispatch. HA carries the original user's Context and controls entity exposure and supported intents. This integration provides no arbitrary service, filesystem, configuration or code execution tools. It does not add a separate per-user entity authorization layer; use HA's Assist exposure controls and treat selecting this conversation agent as granting access to the exposed home.
+The model can use the enabled Assist API and the scoped tools described below. Available names and schemas are checked before dispatch. HA carries the original user's Context and controls entity exposure and supported intents. This integration provides no arbitrary service, filesystem, configuration or code execution tools. It does not add a separate per-user entity authorization layer; use HA's Assist exposure controls and treat selecting this conversation agent as granting access to the exposed home.
 
 The helper serves a one-time transfer on the browser computer. The callback document contains a random capability. Only a same-origin POST carrying that capability can receive the verified JSON after protected storage succeeds. Responses prohibit caching and framing. The page hides JSON by default and clears it after five minutes or on navigation. This does not revoke the tokens or clear the OS clipboard, clipboard history or the protected file. Use a trusted browser and turn off clipboard sync and history before copying.
 
@@ -38,7 +50,7 @@ Backups and intent are persisted before live writes. Duplicates are inspectable 
 
 Package/custom-include sources remain read-only. Secret/include tag resolution, arbitrary file edits, unsupported editor-file structures, YAML dashboards and dashboard resource installation remain outside mutation scope. Valid blueprint inputs can be edited, but not blueprint source files. Native/external editors do not share the mutation lock; avoid concurrent writes. Automated validation cannot guarantee the intended physical effects. Automation actions can invoke powerful HA services/scripts; direct mode trusts the administrator's delegated instructions and the model's decisions within its grants. Prompt guidance is not an independent approval boundary.
 
-Selected configurations, proposals and tool arguments can be sent to OpenAI and recorded in HA traces. Protect the bounded private proposal store and backups; private storage is not encryption. See the [administration guide](docs/ADMINISTRATION.md).
+Selected configurations, proposals and tool arguments can be sent to the configured provider and recorded in HA traces. Protect the bounded private proposal store and backups; private storage is not encryption. See the [administration guide](docs/ADMINISTRATION.md).
 
 ## Hosted internet search
 
@@ -62,7 +74,7 @@ A pinned, locally bundled Marked lexer parses Markdown into tokens. An allowlist
 
 ## Memory and files
 
-Opt-in memories are stored in `.storage/chatgpt_assist.memories` per entry and HA user. Administrators manage shared household notes. Recalled notes and tool results are sent to OpenAI. Automatic saving preferences guide the model by instruction. Disable memory to remove its tools and automatic recall. Clear history separately to remove conversational references. Entry removal deletes the entry's memory store records.
+Opt-in memories are stored in `.storage/chatgpt_assist.memories` per entry and HA user. Administrators manage shared household notes. Recalled notes and tool results are sent to the configured provider. Automatic saving preferences guide the model by instruction. Disable memory to remove its tools and automatic recall. Clear history separately to remove conversational references. Entry removal deletes the entry's memory store records.
 
 Uploads are sent inline through HA for the current request and its tool rounds. The transcript retains attachment metadata and may contain quoted data. Treat documents as untrusted. Prompt instructions cannot guarantee protection from indirect prompt injection. Use an assistant with minimal permissions for document review.
 

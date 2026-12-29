@@ -2,11 +2,19 @@
 
 Start with the [step-by-step installation instructions](../README.md#1-install-on-home-assistant). They cover Marketplace, manual installation and older HACS installations. Back up your configuration first. Manual installs need the full folder at `/config/custom_components/chatgpt_assist/`, including frontend assets and translations.
 
+For OpenRouter, follow [the API key setup](../README.md#openrouter). This only requires a key and outbound HTTPS to OpenRouter. The remaining sign-in instructions apply to ChatGPT.
+
 Both Home Assistant and the computer running the helper need HTTPS access to `auth.openai.com` and `api.openai.com`. Use a secure HTTPS connection to the Home Assistant UI. Administrator access is required.
 
-## Complete ChatGPT OAuth on your browser's computer
+## Automatic sign-in
 
-Open **Settings → Devices & services → Add integration → ChatGPT Assist** over HTTPS first. Leave the Credential JSON form open. On Windows x64, you can [download the standalone helper](https://github.com/asadkhalid-softdev/hass-os-chatgpt/releases/download/v0.11.0/ChatGPT-Assist-Login.exe) and launch it instead of running the following command. The executable is unsigned. Compare the output of `Get-FileHash .\ChatGPT-Assist-Login.exe -Algorithm SHA256` with [SHA256SUMS.txt](https://github.com/asadkhalid-softdev/hass-os-chatgpt/releases/download/v0.11.0/SHA256SUMS.txt) to check the download.
+Follow [Connect your ChatGPT account](../README.md#connect-your-chatgpt-account) for the standard setup. The helper listens on the browser computer at `127.0.0.1:14551` for one sign-in. Do not expose this port on your router. Close a previous helper before retrying. The browser may require permission to contact local devices. If the browser blocks it, try a desktop browser or the manual method below.
+
+Windows installation copies the executable under `%LOCALAPPDATA%\ChatGPT Assist` and registers `chatgpt-assist://` under the current user's `Software\Classes`. It does not run at startup. Rerun a newer executable and select Yes to update the registered helper. Portable mode needs no registration.
+
+## Manual JSON fallback
+
+Open **Settings → Devices & services → Add integration → ChatGPT Assist** over HTTPS first. Name the service, open its gear, choose **Open settings → ChatGPT**, and expand **Advanced · Import credential JSON**. On Windows x64, you can [download the standalone helper](https://github.com/asadkhalid-softdev/hass-os-chatgpt/releases/download/v0.13.0/ChatGPT-Assist-Login.exe) and choose **No** at the installation prompt for manual sign-in. The executable is unsigned. Compare the output of `Get-FileHash .\ChatGPT-Assist-Login.exe -Algorithm SHA256` with [SHA256SUMS.txt](https://github.com/asadkhalid-softdev/hass-os-chatgpt/releases/download/v0.13.0/SHA256SUMS.txt) to check the download.
 
 For the Python option, keep the entire repository available on this computer, including `scripts/` and `custom_components/`. The helper shares the integration's OAuth validation code.
 
@@ -59,9 +67,9 @@ Running against an existing account file reauthorizes its saved registration. To
 
 1. Access the HA UI over your secure HTTPS connection as an administrator.
 2. Go to **Settings → Devices & services → Add integration**.
-3. Search for **ChatGPT Assist**. If absent, verify the path, restart, and reload the browser.
-4. Paste the complete JSON from **Copy credentials** or the protected account file into **Credential JSON**. Submit.
-5. Select one of the models returned for your ChatGPT account. Submit.
+3. Search for **ChatGPT Assist**. Name the service, then select its gear and **Open settings → ChatGPT**. If you already added the service, reopen it instead of creating another.
+4. Paste the complete JSON from **Copy credentials** or the protected account file into **Advanced · Import credential JSON**. Select **Import credentials**.
+5. Select one of the models returned for your ChatGPT account. Select **Save connection**.
 6. Clear your clipboard, close the credential editor, and keep any retained file in a private directory. Delete temporary transferred copies and disable clipboard history/sync for this transfer.
 
 The field is masked, but masking is not encryption. The integration revalidates the signed access token before saving. HA keeps its own stable host ID; importing a laptop file cannot overwrite it. Copied sessions currently have the host-attribution limitations described in OpenAI's self-hosted guide.
@@ -93,13 +101,9 @@ No real device/account verification was performed during development. Complete t
 
 ## Reauthenticate or change accounts
 
-Run the helper on the original computer using the saved account file to reauthorize the **same** registration. For explicit host selection, use the source helper. Download HA diagnostics to find its nonsecret `host_id`, then use:
+Manual sign-in saves a protected registration file. If you have it, run the manual helper with the same file and paste the new credential JSON into Home Assistant's reauthentication form. A different signed account or client ID is rejected.
 
-```bash
-uv run --python 3.12 --script scripts/chatgpt_login.py --host-id urn:uuid:YOUR_HA_HOST_ID
-```
-
-Paste the resulting JSON in HA's reauthentication flow. A different signed account/client is rejected. To switch account/workspace, add a separate registration and integration entry and select its conversation agent. If the original registration file was lost, create a new registration and replace the old HA entry, then disconnect the old app in ChatGPT Settings.
+Automatic sign-in for a new service does not save a desktop registration file. If the grant is revoked and you have no saved registration, add and verify a new service before retiring the old one. Service history, permissions and memories do not migrate automatically. Disconnect unused authorizations in ChatGPT settings.
 
 ## Usage, removal and troubleshooting
 

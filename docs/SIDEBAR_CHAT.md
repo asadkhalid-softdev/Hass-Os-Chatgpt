@@ -11,6 +11,10 @@ The integration adds **ChatGPT Assist** to the Home Assistant sidebar. The front
 
 The panel uses your existing ChatGPT conversation agent, model and permissions. The header indicates administrator log access and direct automation updates when available. Direct automation mode can apply requested changes without a separate dialog; dashboard changes still require Configure review. Assist and voice pipelines continue to work. Selecting an assistant switches to that account’s own history; it does not send a message. If no assistant is available, use **Refresh assistants** or check the integration settings. Assistants with configuration administration enabled are available only to authenticated administrators.
 
+## Settings
+
+Administrators can use the Settings button beside Memory to open `/chatgpt-assist/settings`. Select a service to manage its connection, model, permissions, Alexa pairing and pending changes. To connect another provider, add a separate service from the integration page. An unconnected service has no chat agent yet.
+
 ## Send messages
 
 - **Enter** sends the message.
@@ -46,7 +50,7 @@ Choose **+**, drop files into the chat or paste a screenshot. Review the attachm
 | Upload | PNG, JPG, JPEG, WebP, PDF, DOCX, XLSX, PPTX and UTF-8 text including TXT, MD, JSON, YAML, YML, CSV, LOG, XML, ICS, PY, JS, TS, CSS, HTML, TOML and INI | Four files and 2 MiB total per message, including at most 128 KiB of text files |
 | Download | TXT, MD, CSV, JSON, YAML, YML, ICS and simple text-only DOCX | Four files and 48,000 bytes of source text total per reply |
 
-The selected model must support the input type. Attachments go to OpenAI for the current turn. The sidebar saves their metadata. Replies may quote their contents. Reattach a file if you need the original in a later message. Remove passwords, tokens and personal details before uploading. Only use trusted documents, especially when the assistant can control devices.
+The selected model must support the input type. Attachments go to the selected provider for the current turn. The sidebar saves their metadata. Replies may quote their contents. Reattach a file if you need the original in a later message. Remove passwords, tokens and personal details before uploading. Only use trusted documents, especially when the assistant can control devices.
 
 Select a generated file card to download it. Save important files before clearing history or before older messages expire. Review generated content before importing it into another app or using it in Home Assistant.
 
@@ -80,6 +84,6 @@ If administration is enabled, or your history contains administrator configurati
 
 ## Privacy and verification
 
-The panel communicates over HA’s authenticated WebSocket and never receives your OAuth credentials. Its private history store is `.storage/chatgpt_assist.sidebar_history`; secure your HA host and backups because private storage is not encryption. The selected agent sends conversation context to OpenAI as usual. Internet search has its own privacy considerations described in the [search guide](WEB_SEARCH.md).
+The panel communicates over HA’s authenticated WebSocket and never receives your OAuth credentials. Its private history store is `.storage/chatgpt_assist.sidebar_history`; secure your HA host and backups because private storage is not encryption. The selected agent sends conversation context to the selected provider as usual. Internet search has its own privacy considerations described in the [search guide](WEB_SEARCH.md).
 
 Backend checks cover Core 2026.3.4, 2026.10.1 and 2026.12.3. Chromium tests cover desktop/mobile rendering, Enter/Shift+Enter, history, clear confirmation, source links, safe rendering, pending replies and identity changes. The browser tests use an isolated HA API fixture; verify the sidebar on your actual installation after updating.

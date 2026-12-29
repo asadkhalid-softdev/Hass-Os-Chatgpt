@@ -1,22 +1,22 @@
 # ChatGPT Assist for Home Assistant
 
-Use your ChatGPT account in the Home Assistant sidebar or as an Assist conversation agent. Start with a simple chat, then optionally ask about sensor history, control exposed devices or review automation changes.
+Use a ChatGPT account or an OpenRouter API key in the Home Assistant sidebar or as an Assist conversation agent. Start with a simple chat, then optionally ask about sensor history, control exposed devices or review automation changes.
 
 [![Open ChatGPT Assist in Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=asadkhalid-softdev&repository=hass-os-chatgpt&category=integration)
 
 [Detailed setup and troubleshooting](docs/INSTALLATION.md) · [Privacy and security](SECURITY.md) · [Release notes](CHANGELOG.md) · [MIT license](LICENSE)
 
-This independent community integration uses [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source). No OpenAI API key is required. Your plan, workspace policy and usage limits determine whether you can authorize requests and which models appear. Messages and requested tool results go to OpenAI. Your existing ChatGPT conversations stay separate.
+Choose one provider per service. The ChatGPT route uses [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source). No OpenAI API key is required. Your plan, workspace policy and usage limits determine whether you can authorize requests and which models appear. Messages and requested tool results go to OpenAI. Your existing ChatGPT conversations stay separate. OpenRouter uses its own billing and forwards requests to model providers. You can connect both by adding separate services.
 
 ## Before you start
 
 - Home Assistant administrator access, a recent backup and **HTTPS** access to your instance, for example through Home Assistant Cloud. No new public port is needed for sign-in.
-- A ChatGPT account allowed to share plan usage with a locally hosted app.
-- A Windows, macOS or Linux computer with a browser. The source option requires [uv](https://docs.astral.sh/uv/getting-started/installation/). On Windows, use a local NTFS profile. Both the computer and Home Assistant need internet access.
+- Either an OpenRouter API key or a ChatGPT account eligible to share plan usage with a locally hosted app.
+- For ChatGPT only, a Windows, macOS or Linux computer with a browser. The source option requires [uv](https://docs.astral.sh/uv/getting-started/installation/). On Windows, use a local NTFS profile. Both the computer and Home Assistant need internet access.
 
 ## 1. Install on Home Assistant
 
-Choose one method. Both require the computer sign-in in step 2.
+Choose one method. Then add a service in step 2.
 
 ### Marketplace on Core 2026.11 and later
 
@@ -39,25 +39,37 @@ Choose one method. Both require the computer sign-in in step 2.
 
 On older installations with HACS, you can instead add the same repository URL under **HACS → Custom repositories** as an **Integration**, download **ChatGPT Assist**, then restart.
 
-## 2. Connect your ChatGPT account
+## 2. Add a service and connect a provider
 
-1. On your computer, open Home Assistant **over HTTPS**. Go to **Settings → Devices & services → Add integration → ChatGPT Assist**. Leave the **Credential JSON** form open.
-2. Run the helper on the same computer as your browser. Choose one option below. The helper uses a local browser callback, so it cannot run on a separate Home Assistant server.
+1. In Home Assistant over HTTPS, go to **Settings → Devices & services → Add integration → ChatGPT Assist**. If already installed, open the integration and add another entry.
+2. Enter a service name such as “Kitchen assistant” and submit. The new service appears before it has credentials. It becomes a conversation agent after you save the connection.
+3. Under **Services**, select the gear next to the new entry, then **Open settings**. You can also use **Settings** inside the ChatGPT Assist sidebar or open `/chatgpt-assist/settings`. Choose the service at the top.
+4. Follow one of the two paths below. The model picker requires advertised text and image input. OpenRouter models must also offer text output. Models without tool support are marked **Chat only**.
 
-   **Windows x64** — [Download ChatGPT-Assist-Login.exe](https://github.com/asadkhalid-softdev/hass-os-chatgpt/releases/download/v0.11.0/ChatGPT-Assist-Login.exe) from this project's GitHub release and launch it. No Python installation is needed. The executable is unsigned. If you prefer to run from source, follow the next option.
+### OpenRouter
 
-   **macOS, Linux or Windows** — [Install uv](https://docs.astral.sh/uv/getting-started/installation/), download and extract the [source ZIP](https://github.com/asadkhalid-softdev/hass-os-chatgpt/archive/refs/tags/v0.11.0.zip), and open a terminal in the folder containing both `scripts` and `custom_components`. Run the following command and keep the terminal open while signing in.
+1. Select **OpenRouter**. [Create a dedicated API key](https://openrouter.ai/settings/keys) with a spending limit. Check your routing and privacy preferences before granting access to home data.
+2. Paste the key and select **Continue**. This checks the key and loads the models available through your OpenRouter account.
+3. Choose a model and select **Save connection**. Open chat. You can replace the key later under **Connection**. Revoke the old key in OpenRouter after replacement. Hosted ChatGPT web search and custom reasoning settings are unavailable on this route.
+
+### Connect your ChatGPT account
+
+1. Open Home Assistant over HTTPS on a desktop browser and select **ChatGPT**. Keep the settings tab open. Run the helper on the same computer as your browser.
+
+2. Choose a launch method.
+
+   **Windows x64** — [Download the v0.13.0 helper](https://github.com/asadkhalid-softdev/hass-os-chatgpt/releases/download/v0.13.0/ChatGPT-Assist-Login.exe). Run it once and choose **Yes** to register the sign-in link for your Windows user. The executable is unsigned. Select **Sign in with ChatGPT** in the settings tab and allow the browser to open the helper.
+
+   **macOS, Linux or portable Windows** — [Install uv](https://docs.astral.sh/uv/getting-started/installation/), extract the [source ZIP](https://github.com/asadkhalid-softdev/hass-os-chatgpt/archive/refs/tags/v0.13.0.zip), and run this command from the directory containing both `scripts` and `custom_components`. Leave the terminal open and select **Use a running helper**.
 
    ```sh
-   uv run --python 3.12 --script scripts/chatgpt_login.py
+   uv run --python 3.12 --script scripts/chatgpt_login.py --listen
    ```
 
-3. Sign in with ChatGPT in the browser, choose your workspace if asked, and approve plan usage. The browser returns to a local page on `127.0.0.1`. Wait for **You’re signed in**.
-4. Disable clipboard history and sync. Select **Copy credentials**. If your browser blocks copying, select **Show JSON**, then copy the entire selected text manually.
-5. Switch back to the Home Assistant form you left open. Paste into **Credential JSON**, select **Submit**, choose an available model and submit again.
-6. Clear the clipboard and close the helper page. Keep the protected file private for [reauthentication](docs/INSTALLATION.md#reauthenticate-or-change-accounts).
+3. Allow local network access for your trusted Home Assistant site if prompted. Verify the full address shown by the helper, including any port. Cancel if the address differs or you did not initiate sign-in. Select **Continue to ChatGPT**, sign in and approve access.
+4. Return to the original settings tab within five minutes. It automatically verifies the result and loads compatible models. Choose a model and select **Save connection**.
 
-> **Never share the JSON.** The page clears its contents after five minutes. This does not clear your clipboard or remove the saved file. If you closed the page, use the [protected file fallback](docs/INSTALLATION.md#protected-file-fallback).
+If browser policy blocks loopback access, use [Advanced · Import credential JSON](docs/INSTALLATION.md#manual-json-fallback). Never share credentials or sign-in links.
 
 ## 3. Test the sidebar
 
@@ -69,7 +81,7 @@ If the integration is missing, restart Home Assistant and check the installation
 
 1. Under **Settings → Voice assistants**, add or edit an assistant, select the new **ChatGPT Assist** conversation agent, and save. Choose that assistant in the Assist dialog. Speech recognition and text-to-speech require separate providers.
 2. To try device control, open **Settings → Voice assistants → Expose**. Review all entities already exposed to Assist. Start with one noncritical light. Exposed scenes and scripts can affect other devices.
-3. Open **Settings → Devices & services → ChatGPT Assist → Configure → Model and permissions**. Enable **Allow reading and controlling exposed entities** and submit.
+3. In the ChatGPT Assist sidebar, open **Settings → Model & access**. Enable **Device control** and select **Save changes**.
 4. Ask the sidebar for the light's state, then ask it to turn the light on and off. Verify the physical light. If Assist handles commands locally, review **Prefer handling commands locally** in the assistant settings.
 
 ## Updating an existing installation

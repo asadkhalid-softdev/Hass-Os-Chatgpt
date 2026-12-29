@@ -33,3 +33,13 @@ build/
 .idea/
 .vscode/
 .DS_Store
+
+# Local provider exports and captured browser sessions
+*openrouter*.json
+*api-key*.txt
+*api_key*.txt
+*.har
+*.session
+*.local.json
+*.local.yaml
+playwright/.auth/

@@ -141,6 +141,7 @@ function messageBody(text) {
 function icon(name, size = 19) {
   const paths = {
     home: "M3 11 12 3l9 8v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M8 14v2m4-5v7m4-5v3",
+    settings: "M3 6h4m4 0h10M3 18h10m4 0h4M7 3h4v6H7zM13 15h4v6h-4z",
     memory: "M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5-7 5z M9 8h6",
     plus: "M12 5v14M5 12h14", send:"M12 20V4m-7 7 7-7 7 7",
     file:"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8m-8 4h6",
@@ -186,11 +187,17 @@ class ChatGPTAssistPanel extends HTMLElement {
 
   set hass(value) {
     const oldUser = this._ownerId;
+    const adminChanged = this._wasAdmin !== value.user?.is_admin;
+    this._wasAdmin = value.user?.is_admin;
     const oldConnection = this._hass?.connection;
     this._hass = value;
     this._ownerId = value.user?.id;
     if (!this._built) this._build();
-    if (!this._started || oldUser !== value.user?.id || oldConnection !== value.connection) {
+    if (!this._started || adminChanged || oldUser !== value.user?.id || oldConnection !== value.connection) {
+      this._settingsPage?.dispose();
+      this._settingsPage=null;
+      this._settingsHost?.remove();
+      this._shell.hidden=false;
       this._started = true;
       this._generation++;
       this._resetExtras();
@@ -199,9 +206,10 @@ class ChatGPTAssistPanel extends HTMLElement {
       this._busy = false;
       this._ready = false;
       this._agents = [];
+      this._servers = [];
       this._select.replaceChildren();
       this._selectRow.hidden = true;
-      this._settingsLink.hidden = !value.user?.is_admin;
+      this._settingsLink.hidden = this._settingsButton.hidden = !value.user?.is_admin;
       this._input.value = "";
       this._menu.open = false;
       if (this._dialog.open) this._dialog.close();
@@ -221,6 +229,7 @@ class ChatGPTAssistPanel extends HTMLElement {
     root.append(node("style", PANEL_STYLE));
     const shell = node("div", undefined, "shell");
     this._shell=shell;
+    root.append(node("style", ".shell[hidden]{display:none!important}"));
     this._memory=node("dialog",undefined,"memories");
     this._memory.setAttribute("aria-label","Memory");
     this._memory.onclose=()=>{this._memoryVersion++;this._memory.replaceChildren();};
@@ -246,7 +255,9 @@ class ChatGPTAssistPanel extends HTMLElement {
     this._menu.append(summary, menuContent);
     this._memoryButton=action("Memory",()=>this._memories(),"memory-button","memory");
     this._memoryButton.append(node("span","Memory"));
-    header.append(sidebar, heading, this._memoryButton, this._menu);
+    this._settingsButton=action("Settings",()=>location.assign(this._settingsLink.href),"icon-button","settings");
+    this._settingsButton.hidden=true;
+    header.append(sidebar, heading, this._memoryButton, this._settingsButton, this._menu);
     this._selectRow = node("div", undefined, "select-row");
     const label = node("label", "Assistant");
     this._select = node("select");
@@ -319,7 +330,11 @@ class ChatGPTAssistPanel extends HTMLElement {
     const hint = node("div", undefined, "hint");
     hint.append(node("span", "Enter to send · Shift+Enter for a new line"));
     this._settingsLink = node("a", "Settings & review");
-    this._settingsLink.href = "/config/integrations/integration/chatgpt_assist";
+    this._settingsLink.href = "/chatgpt-assist/settings";
+    this._settingsLink.onclick = (event) => {
+      event.preventDefault();
+      location.assign(this._settingsLink.href);
+    };
     hint.append(this._settingsLink);
     this._suggestions=node("div",undefined,"suggestions");
     for (const [label,symbol,prompt] of [
@@ -500,11 +515,37 @@ class ChatGPTAssistPanel extends HTMLElement {
       const result = await this._rpc("agents");
       if (generation !== this._generation) return;
       this._agents = result.agents;
+      this._servers = result.servers || result.agents;
+      const requested = new URLSearchParams(location.search).get("entry");
+      if(location.pathname.replace(/\/$/,"")==="/chatgpt-assist/settings"){
+        clearTimeout(this._voiceTimer);
+        this._shell.hidden=true;
+        this._settingsHost?.remove();
+        this._settingsHost=node("div");
+        this._settingsHost.style.cssText="height:100%;overflow:auto";
+        this.shadowRoot.append(this._settingsHost);
+        if(!this._hass.user?.is_admin){
+          this._settingsHost.textContent="Administrator access required.";
+          return;
+        }
+        this._settingsHost.textContent="Loading settings…";
+        let setup;
+        try {
+          ({setup}=await import("./settings.js?v=0.13.0"));
+        } catch {
+          if(generation===this._generation)this._settingsHost.textContent="Settings could not load. Refresh the page after updating Home Assistant.";
+          return;
+        }
+        if(generation!==this._generation)return;
+        this._settingsPage=setup(this._settingsHost,this._hass,this._servers,requested);
+        return;
+      }
+      if(requested && this._agents.some(a=>a.entry_id===requested))this._entryId=requested;
       this._select.replaceChildren();
       for (const agent of this._agents) { const option = node("option", agent.title); option.value = agent.entry_id; this._select.append(option); }
       if (!this._agents.some((agent) => agent.entry_id === this._entryId)) this._entryId = this._agents[0]?.entry_id || null;
       this._selectRow.hidden = this._agents.length < 2;
-      this._settingsLink.hidden = !this._hass.user?.is_admin;
+      this._settingsLink.hidden = this._settingsButton.hidden = !this._hass.user?.is_admin;
       this._select.value = this._entryId || "";
       if (this._entryId) await this._loadHistory();
       else { this._messages = []; this._ready = true; this._renderMessages(); this._updateControls(); }
@@ -639,6 +680,7 @@ class ChatGPTAssistPanel extends HTMLElement {
     this._clearButton.disabled = !available || this._busy || !this._messages.length;
     this._select.disabled = this._busy;
     this._input.disabled = !available;
+    this._settingsLink.href="/chatgpt-assist/settings?entry="+encodeURIComponent(this._entryId || this._servers?.[0]?.entry_id || "");
     const agent = this._agents.find((item) => item.entry_id === this._entryId);
     this._subtitle.textContent = !this._ready ? "Connecting…" : this._busy ? "Replying…" : agent ? [agent.model, agent.direct_automation_updates ? "Direct automation updates" : null, agent.logs_access ? "Admin logs enabled" : null, agent.web_search ? "Internet search enabled" : null].filter(Boolean).join(" · ") : "No assistant available";
   }
@@ -653,7 +695,7 @@ class ChatGPTAssistPanel extends HTMLElement {
       empty.append(mark, node("h2",this._entryId?"How can I help?":"ChatGPT Assist"));
       if(!this._entryId)empty.append(node("p",this._ready?"Configure an assistant or check your access.":"Connecting…"));
       if (!this._entryId && this._hass) { const refresh = node("button", "Refresh assistants", "icon-button"); refresh.type = "button"; refresh.style.fontSize = "13px"; refresh.onclick = () => this._initialize(); empty.append(refresh); }
-      if (this._hass?.user?.is_admin && !this._entryId) { const link = node("a", "Open integration settings"); link.href = "/config/integrations/integration/chatgpt_assist"; empty.append(link); }
+      if (this._hass?.user?.is_admin && !this._entryId) { const link = node("a", "Open integration settings"); link.href = this._settingsLink.href; empty.append(link); }
       this._list.append(empty);
     }
     for (const message of this._messages) {
@@ -694,7 +736,7 @@ class ChatGPTAssistPanel extends HTMLElement {
     if (nearBottom || forceScroll) requestAnimationFrame(() => { this._timeline.scrollTop = this._timeline.scrollHeight; });
   }
 
-  disconnectedCallback() { clearTimeout(this._pollTimer); clearTimeout(this._voiceTimer); }
+  disconnectedCallback() { this._settingsPage?.dispose(); this._settingsHost?.remove(); this._generation++; clearTimeout(this._pollTimer); clearTimeout(this._voiceTimer); }
 }
 
 if (!customElements.get("chatgpt-assist-panel")) customElements.define("chatgpt-assist-panel", ChatGPTAssistPanel);

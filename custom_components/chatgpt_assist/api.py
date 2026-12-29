@@ -113,6 +113,24 @@ async def error_body(content: Any) -> dict:
         return {}
 
 
+def vision_model(row):
+    inputs = row.get("input_modalities")
+    if inputs is None:
+        inputs = (
+            (row.get("architecture") or {}).get("input_modalities")
+            if isinstance(row.get("architecture"), dict)
+            else None
+        )
+    outputs = row.get("output_modalities", ["text"])
+    return (
+        isinstance(inputs, list)
+        and "text" in inputs
+        and "image" in inputs
+        and isinstance(outputs, list)
+        and "text" in outputs
+    )
+
+
 async def available_models(session: aiohttp.ClientSession, token: str) -> list[dict]:
     """Discover account-specific models, without assuming a ChatGPT model alias."""
     data = await request_json(
@@ -121,7 +139,11 @@ async def available_models(session: aiohttp.ClientSession, token: str) -> list[d
     models = [
         {"value": m["slug"], "label": m.get("display_name", m["slug"])}
         for m in data.get("models", [])
-        if m.get("visibility") == "list" and m.get("slug")
+        if isinstance(m, dict)
+        and m.get("visibility") == "list"
+        and isinstance(m.get("slug"), str)
+        and m["slug"]
+        and vision_model(m)
     ]
     if not models:
         raise ModelError("This account returned no eligible ChatGPT models.")

@@ -31,6 +31,7 @@ class Account:
         self.session = async_get_clientsession(hass)
         self.lock = asyncio.Lock()
         self.options = dict(entry.options)
+        self.provider = entry.data.get("provider", "chatgpt")
         self.administration = Administration(hass, entry)
         self.store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.tokens")
         self.tokens = dict(entry.data)
@@ -48,6 +49,8 @@ class Account:
 
     async def access_token(self) -> str:
         """Persist rotating refresh tokens before exposing the new access token."""
+        if self.tokens.get("provider") == "openrouter":
+            return self.tokens["api_key"]
         async with self.lock:
             data = self.tokens
             if data["expires_at"] > time.time() + 60:
@@ -86,8 +89,13 @@ type ChatGPTConfigEntry = ConfigEntry[Account]
 async def async_setup_entry(hass: HomeAssistant, entry: ChatGPTConfigEntry) -> bool:
     """Set up a signed-in account and its conversation entity."""
     entry.runtime_data = Account(hass, entry)
+    if entry.runtime_data.provider == "pending":
+        await async_setup_panel(hass, entry)
+        entry.async_on_unload(entry.add_update_listener(_updated))
+        return True
     try:
-        await entry.runtime_data.load()
+        if entry.runtime_data.provider == "chatgpt":
+            await entry.runtime_data.load()
         await entry.runtime_data.administration.load()
         await entry.runtime_data.access_token()
     except ConnectionError as err:
@@ -109,12 +117,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChatGPTConfigEntry) -> b
 
 async def _updated(hass: HomeAssistant, entry: ChatGPTConfigEntry) -> None:
     """Reload on option edits, never on background token rotation."""
-    if entry.runtime_data.options != dict(entry.options):
+    if (
+        entry.runtime_data.options != dict(entry.options)
+        or getattr(entry.runtime_data, "provider", "chatgpt") != entry.data.get("provider", "chatgpt")
+        or (entry.data.get("provider") == "openrouter" and entry.runtime_data.tokens != dict(entry.data))
+    ):
         await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ChatGPTConfigEntry) -> bool:
     """Unload entities; session is owned by HA."""
+    if getattr(entry.runtime_data, "provider", "chatgpt") == "pending":
+        async_unload_panel(hass, entry.entry_id)
+        return True
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         from .alexa import KEY as ALEXA_KEY
@@ -134,6 +149,9 @@ async def async_remove_entry(hass: HomeAssistant, entry: ChatGPTConfigEntry) -> 
         await bridge.remove_entry(entry.entry_id)
     if backend := hass.data.get(PANEL_KEY):
         await backend.remove_entry(entry.entry_id)
+    if entry.data.get("provider") in ("pending", "openrouter"):
+        await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.administration", private=True).async_remove()
+        return
     session = async_get_clientsession(hass)
     store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.tokens")
     saved = await store.async_load()

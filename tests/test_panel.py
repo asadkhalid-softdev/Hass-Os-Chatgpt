@@ -305,6 +305,7 @@ async def test_panel_registration_once_and_last_unload_removes_sidebar(chat):
     paths = hass.http.async_register_static_paths.call_args.args[0]
     assert {item.url_path for item in paths} == {
         panel.ASSET_URL,
+        "/chatgpt_assist_static/settings.js",
         "/chatgpt_assist_static/vendor/marked.js",
     }
     assert all(Path(item.path).is_file() for item in paths)
@@ -313,7 +314,7 @@ async def test_panel_registration_once_and_last_unload_removes_sidebar(chat):
     assert (
         hass.data[frontend.DATA_PANELS][panel.PANEL_PATH]
         .config["_panel_custom"]["module_url"]
-        .endswith("?v=0.12.0")
+        .endswith("?v=0.13.0")
     )
     panel.async_unload_panel(hass, entry.entry_id)
     assert panel.PANEL_PATH not in hass.data[frontend.DATA_PANELS]

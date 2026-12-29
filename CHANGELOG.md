@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.13.0
+
+- Sign in using a local callback helper and load models automatically in the initiating tab. Manual JSON import remains available under Advanced.
+- Add a named service before connecting ChatGPT or an OpenRouter key.
+- Choose models with both image and text input. Label OpenRouter models without tools.
+- Manage the connection, permissions, Alexa and configuration reviews from one settings page.
+
 ## 0.12.0
 
 - Redesigned the sidebar for desktop and mobile with a centered composer, starter prompts and file cards.

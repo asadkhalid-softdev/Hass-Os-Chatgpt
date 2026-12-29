@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from uuid import uuid4
 
 from homeassistant.config_entries import ConfigFlow, OptionsFlow
@@ -23,9 +24,10 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.storage import Store
 
+from . import openrouter
 from .administration import AdministrationError, scopes
 from .api import ModelError, available_models
-from .auth import AuthError, ConnectionError, validate_import
+from .auth import AuthError, ConnectionError, exchange, new_attempt, validate_import
 from .compat import schema as vol
 from .const import DOMAIN, REASONING_EFFORTS, reasoning_efforts
 from .history import choices as history_choices
@@ -78,80 +80,82 @@ CREDENTIAL_SCHEMA = vol.Schema(
 )
 
 
+def account_id(record):
+    return record["client_id"] + ":" + record["subject"]
+
+
+async def chatgpt_record(hass, raw, host_id=None):
+    if len(raw) > 32000:
+        raise ValueError
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError
+    record = await validate_import(async_get_clientsession(hass), parsed)
+    return {**record, "ext_agent_host_id": host_id or await local_host_id(hass)}
+
+
+def pairing_owner():
+    request = current_request.get()
+    user = request.get("hass_user") if request is not None else None
+    token = request.get("hass_refresh_token_id") if request is not None else None
+    if not user or not user.is_admin or not user.is_active or not token:
+        return None
+    return (user.id, token)
+
+
+async def local_host_id(hass):
+    store = Store(hass, 1, DOMAIN + ".host")
+    host = await store.async_load()
+    if not host:
+        host = {"id": "urn:uuid:" + str(uuid4())}
+        await store.async_save(host)
+    return host["id"]
+
+
+def selectors(models):
+    return [
+        {"value": m["value"], "label": m["label"] + (" · Chat only" if not m.get("tools", True) else "")}
+        for m in models
+    ]
+
+
 class ChatGPTFlow(ConfigFlow, domain=DOMAIN):
     """Import an independently verified local OAuth grant over the HA admin UI."""
 
     VERSION = 1
 
-    def __init__(self) -> None:
-        self.record = None
-        self.models = []
-
     async def async_step_user(self, user_input=None):
         errors = {}
         if user_input is not None:
-            try:
-                raw = user_input["credentials"]
-                if len(raw) > 32_000:
-                    raise ValueError
-                record = json.loads(raw)
-                if not isinstance(record, dict):
-                    raise ValueError
-                self.record = await validate_import(async_get_clientsession(self.hass), record)
-                unique_id = self.record["client_id"] + ":" + self.record["subject"]
-                await self.async_set_unique_id(unique_id)
-                if self.source == "reauth":
-                    entry = self._get_reauth_entry()
-                    if entry.unique_id != unique_id:
-                        return self.async_abort(reason="wrong_account")
-                    self.record["ext_agent_host_id"] = entry.data["ext_agent_host_id"]
-                else:
-                    self._abort_if_unique_id_configured()
-                    # The HA runtime has its own stable host ID, independent of the laptop.
-                    store = Store(self.hass, 1, DOMAIN + ".host")
-                    host = await store.async_load()
-                    if not host:
-                        host = {"id": "urn:uuid:" + str(uuid4())}
-                        await store.async_save(host)
-                    self.record["ext_agent_host_id"] = host["id"]
-                self.models = await available_models(
-                    async_get_clientsession(self.hass), self.record["access_token"]
-                )
-            except (ValueError, AuthError):
-                errors["base"] = "invalid_auth"
-            except ConnectionError:
-                errors["base"] = "cannot_connect"
-            except ModelError:
-                errors["base"] = "no_models"
-            else:
-                if self.source == "reauth":
-                    return self.async_update_reload_and_abort(
-                        self._get_reauth_entry(), data_updates=self.record
-                    )
-                return await self.async_step_model()
-        return self.async_show_form(step_id="user", data_schema=CREDENTIAL_SCHEMA, errors=errors)
-
-    async def async_step_model(self, user_input=None):
-        errors = {}
-        if user_input is not None:
-            if user_input["model"] not in {m["value"] for m in self.models}:
-                errors["base"] = "invalid_model"
-            else:
-                return self.async_create_entry(
-                    title="ChatGPT · " + self.record["client_id"][-8:],
-                    data=self.record,
-                    options={"model": user_input["model"], "control": False},
-                )
+            title = user_input["name"].strip()
+            if 1 <= len(title) <= 64 and not title.startswith(("sk-", "{")):
+                return self.async_create_entry(title=title, data={"provider": "pending"})
+            errors["name"] = "invalid_name"
         return self.async_show_form(
-            step_id="model",
-            data_schema=vol.Schema(
-                {vol.Required("model"): SelectSelector(SelectSelectorConfig(options=self.models))}
-            ),
+            step_id="user",
+            data_schema=vol.Schema({vol.Required("name", default="Home assistant"): str}),
             errors=errors,
         )
 
     async def async_step_reauth(self, entry_data):
-        return await self.async_step_user()
+        return await self.async_step_credentials()
+
+    async def async_step_credentials(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            try:
+                entry = self._get_reauth_entry()
+                record = await chatgpt_record(
+                    self.hass, user_input["credentials"], entry.data["ext_agent_host_id"]
+                )
+                if entry.unique_id != account_id(record):
+                    return self.async_abort(reason="wrong_account")
+                return self.async_update_reload_and_abort(entry, data_updates=record)
+            except (ValueError, AuthError):
+                errors["base"] = "invalid_auth"
+            except ConnectionError:
+                errors["base"] = "cannot_connect"
+        return self.async_show_form(step_id="credentials", data_schema=CREDENTIAL_SCHEMA, errors=errors)
 
     @staticmethod
     @callback
@@ -163,7 +167,148 @@ class ChatGPTOptionsFlow(OptionsFlow):
     """Review is protected by HA's authenticated administrator options endpoints."""
 
     async def async_step_init(self, user_input=None):
-        return self.async_show_menu(step_id="init", menu_options=["settings", "review", "alexa"])
+        entry = self.config_entry
+        provider = getattr(entry, "data", {}).get("provider", "chatgpt")
+        menu = [] if provider == "pending" else ["settings", "review", "alexa"]
+        if provider in ("pending", "openrouter"):
+            menu.append("connect")
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=menu,
+            description_placeholders={"url": f"/chatgpt-assist/settings?entry={entry.entry_id}"},
+        )
+
+    async def async_step_connect(self, user_input=None):
+        entry = self.config_entry
+        current = entry.data.get("provider", "chatgpt")
+        providers = ["chatgpt", "openrouter"] if current == "pending" else ["openrouter"]
+        if current not in ("pending", "openrouter"):
+            return self.async_abort(reason="wrong_provider")
+        errors = {}
+        if user_input is not None:
+            provider = user_input["provider"]
+            raw = user_input["credentials"].strip()
+            session = async_get_clientsession(self.hass)
+            try:
+                if provider not in providers:
+                    raise ValueError
+                if provider == "chatgpt" and raw == "begin-local-pairing":
+                    self.owner = pairing_owner()
+                    if not self.owner:
+                        return self.async_abort(reason="pair_failed")
+                    self.previous = current
+                    self.host_id = await local_host_id(self.hass)
+                    self.deadline = time.monotonic() + 300
+                    self.attempt = new_attempt(self.host_id, "http://127.0.0.1:14551/auth/callback")
+                    return await self.async_step_pair()
+                if provider == "openrouter":
+                    self.models = await openrouter.models(session, raw, verify=True)
+                    self.record = {"provider": "openrouter", "api_key": raw}
+                else:
+                    self.record = await chatgpt_record(self.hass, raw)
+                    self.models = await available_models(session, self.record["access_token"])
+            except (ValueError, AuthError, RecursionError):
+                errors["base"] = "invalid_auth"
+            except ConnectionError:
+                errors["base"] = "cannot_connect"
+            except ModelError:
+                errors["base"] = "no_models"
+            else:
+                self.previous = current
+                return await self.async_step_model()
+        return self.async_show_form(
+            step_id="connect",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("provider", default=providers[0]): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                {"value": v, "label": "ChatGPT" if v == "chatgpt" else "OpenRouter"}
+                                for v in providers
+                            ]
+                        )
+                    ),
+                    **CREDENTIAL_SCHEMA.schema,
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_pair(self, user_input=None):
+        """Exchange only within the original administrator session. Never send tokens to the panel."""
+        if user_input is None:
+            return self.async_show_form(
+                step_id="pair",
+                data_schema=CREDENTIAL_SCHEMA,
+                description_placeholders={"authorize": self.attempt["url"]},
+            )
+        attempt, self.attempt = self.attempt, None
+        if not attempt or self.owner != pairing_owner() or time.monotonic() >= self.deadline:
+            return self.async_abort(reason="pair_failed")
+        try:
+            raw = user_input["credentials"]
+            if len(raw) > 8192:
+                raise ValueError
+            query = json.loads(raw)
+            if (
+                not isinstance(query, dict)
+                or set(query) != {"state", "code", "client_id"}
+                or not all(isinstance(v, str) and v.isascii() for v in query.values())
+            ):
+                raise ValueError
+            session = async_get_clientsession(self.hass)
+            record = await exchange(session, attempt, query, self.host_id)
+            self.record = await validate_import(session, record)
+            self.record["ext_agent_host_id"] = self.host_id
+            self.models = await available_models(session, self.record["access_token"])
+        except (ValueError, AuthError, ConnectionError, RecursionError):
+            return self.async_abort(reason="pair_failed")
+        except ModelError:
+            return self.async_abort(reason="models_unavailable")
+        return await self.async_step_model()
+
+    async def async_step_model(self, user_input=None):
+        if hasattr(self, "owner") and self.owner != pairing_owner():
+            return self.async_abort(reason="pair_failed")
+        entry = self.config_entry
+        errors = {}
+        choices = {m["value"]: m for m in self.models}
+        if user_input is not None:
+            model = user_input["model"]
+            if model not in choices:
+                errors["base"] = "invalid_model"
+            elif entry.data.get("provider", "chatgpt") != self.previous:
+                return self.async_abort(reason="wrong_provider")
+            else:
+                uid = None
+                options = {**entry.options, "model": model, "control": entry.options.get("control", False)}
+                if self.record.get("provider") == "openrouter":
+                    options.update(
+                        model_tools=choices[model]["tools"], web_search=False, reasoning_effort="default"
+                    )
+                else:
+                    uid = account_id(self.record)
+                    if any(e.unique_id == uid for e in self.hass.config_entries.async_entries(DOMAIN)):
+                        return self.async_abort(reason="already_configured")
+                self.hass.config_entries.async_update_entry(
+                    entry, data=self.record, unique_id=uid, options=options
+                )
+                self.record = None
+                return self.async_abort(reason="connected")
+        return self.async_show_form(
+            step_id="model",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        "model",
+                        default=entry.options.get("model")
+                        if entry.options.get("model") in choices
+                        else next(iter(choices)),
+                    ): SelectSelector(SelectSelectorConfig(options=selectors(self.models)))
+                }
+            ),
+            errors=errors,
+        )
 
     async def async_step_alexa(self, user_input=None):
         """Voice bridge settings are separate from stable model/chat options."""
@@ -290,6 +435,7 @@ class ChatGPTOptionsFlow(OptionsFlow):
 
     async def async_step_settings(self, user_input=None):
         errors = {}
+        router = getattr(self.config_entry, "data", {}).get("provider") == "openrouter"
         selected_model = self.config_entry.options["model"]
         choices, notice = await self.config_entry.runtime_data.administration.choices()
         choices["history"] = history_choices(self.hass, self.config_entry.options)
@@ -335,15 +481,25 @@ class ChatGPTOptionsFlow(OptionsFlow):
                 options["automation_ids"] = sorted(scopes(options, "automation") | set(reserved))
                 options["dashboard_paths"] = sorted(scopes(options, "dashboard"))
                 options["history_entity_ids"] = sorted(set(options.get("history_entity_ids", [])))
+                if router:
+                    if selected_model not in getattr(self, "router_models", {}):
+                        return self.async_abort(reason="invalid_model")
+                    options.update(
+                        model_tools=self.router_models[selected_model],
+                        web_search=False,
+                        reasoning_effort="default",
+                    )
                 return self.async_create_entry(title="", data=options)
         try:
             token = await self.config_entry.runtime_data.access_token()
-            models = await available_models(async_get_clientsession(self.hass), token)
+            if router:
+                rows = await openrouter.models(async_get_clientsession(self.hass), token)
+                self.router_models = {m["value"]: m["tools"] for m in rows}
+                models = selectors(rows)
+            else:
+                models = await available_models(async_get_clientsession(self.hass), token)
         except (ConnectionError, AuthError, ModelError):
-            errors["base"] = "cannot_connect"
-            models = [
-                {"value": self.config_entry.options["model"], "label": self.config_entry.options["model"]}
-            ]
+            return self.async_abort(reason="router_offline" if router else "models_unavailable")
         section_errors = {}
         for field, reason in errors.items():
             group = next((name for name, fields in SETTINGS_SECTIONS.items() if field in fields), field)
@@ -388,7 +544,9 @@ class ChatGPTOptionsFlow(OptionsFlow):
                                                 "max": "Maximum",
                                             }[effort],
                                         }
-                                        for effort in reasoning_efforts(selected_model)
+                                        for effort in (
+                                            ("default",) if router else reasoning_efforts(selected_model)
+                                        )
                                     ],
                                     mode=SelectSelectorMode.DROPDOWN,
                                 )

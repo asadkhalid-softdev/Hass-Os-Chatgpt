@@ -3,10 +3,10 @@
   "config": {
     "step": {
       "user": {
-        "title": "Continue with ChatGPT",
-        "description": "Keep this window open over HTTPS. On the same computer, [download the Windows helper](https://github.com/asadkhalid-softdev/hass-os-chatgpt/releases/download/v0.11.0/ChatGPT-Assist-Login.exe) or [run the Python helper on macOS, Linux or Windows](https://github.com/asadkhalid-softdev/hass-os-chatgpt/blob/v0.11.0/README.md#2-connect-your-chatgpt-account).\n\n1. Run the helper and sign in with ChatGPT in your browser.\n2. Select **Copy credentials** on the success page.\n3. Return here, paste below and select **Submit**. Clear your clipboard afterward.\n\nUse only your own Home Assistant. Never share this JSON. You can also paste the contents of your protected account file.",
+        "title": "Add a service",
+        "description": "Give this assistant a name. After adding it, select the gear next to the service and choose **Open settings** to connect ChatGPT or OpenRouter. Leave credentials out of the name.",
         "data": {
-          "credentials": "Credential JSON"
+          "name": "Service name"
         }
       },
       "model": {
@@ -15,13 +15,21 @@
         "data": {
           "model": "Model"
         }
+      },
+      "credentials": {
+        "title": "Continue with ChatGPT",
+        "description": "Keep this window open over HTTPS. On the same computer, [download the Windows helper](https://github.com/asadkhalid-softdev/hass-os-chatgpt/releases/download/v0.11.0/ChatGPT-Assist-Login.exe) or [run the Python helper on macOS, Linux or Windows](https://github.com/asadkhalid-softdev/hass-os-chatgpt/blob/v0.11.0/README.md#2-connect-your-chatgpt-account).\n\n1. Run the helper and sign in with ChatGPT in your browser.\n2. Select **Copy credentials** on the success page.\n3. Return here, paste below and select **Submit**. Clear your clipboard afterward.\n\nUse only your own Home Assistant. Never share this JSON. You can also paste the contents of your protected account file.",
+        "data": {
+          "credentials": "Credential JSON"
+        }
       }
     },
     "error": {
       "invalid_auth": "Credentials are invalid, expired, or lack ChatGPT plan permissions. Run the sign-in helper again.",
       "cannot_connect": "Cannot connect to OpenAI. Check internet access and try again.",
       "no_models": "No eligible models returned. Check ChatGPT account and workspace permissions.",
-      "invalid_model": "Select an available model."
+      "invalid_model": "Select an available model.",
+      "invalid_name": "Enter a name between 1 and 64 characters."
     },
     "abort": {
       "already_configured": "This account registration is already configured.",
@@ -35,7 +43,7 @@
         "title": "ChatGPT Assist options",
         "description": "Choose a model and capabilities. Expand the permission checklists to select targets. Direct automation updates and administrator log access are off by default. Automation writes still require configuration access and a checked target. Dashboard changes require review. Select all/none refreshes the checklist on Submit; submit again to save.\n\n{discovery_notice}",
         "data": {
-          "model": "ChatGPT model",
+          "model": "Model",
           "control": "Allow reading and controlling exposed entities",
           "administration": "Enable configuration administration (administrators only)",
           "web_search": "Allow internet search",
@@ -91,8 +99,10 @@
         "menu_options": {
           "settings": "Model and permissions",
           "review": "Review changes",
-          "alexa": "Alexa voice bridge"
-        }
+          "alexa": "Alexa voice bridge",
+          "connect": "Connect or replace credentials"
+        },
+        "description": "[**Open settings →**]({url})\n\nConnect a provider, choose a model and manage this service. You can also use the controls below."
       },
       "review": {
         "title": "Select a configuration proposal",
@@ -120,23 +130,55 @@
           "device": "Echo pairing code or paired name",
           "target": "Alexa Media Player target for this Echo"
         }
+      },
+      "connect": {
+        "title": "Connect a provider",
+        "description": "Use the settings page for guided setup. Paste only the selected provider’s credentials, over HTTPS. OpenRouter usage may incur charges.",
+        "data": {
+          "provider": "Provider",
+          "credentials": "ChatGPT credential JSON or OpenRouter API key"
+        }
+      },
+      "model": {
+        "title": "Choose a model",
+        "description": "Only models with text and image input are listed. Chat-only models cannot call tools.",
+        "data": {
+          "model": "Model"
+        }
+      },
+      "pair": {
+        "title": "Waiting for ChatGPT",
+        "description": "Finish signing in from the service settings tab.",
+        "data": {
+          "credentials": "One-time sign-in response"
+        }
       }
     },
     "error": {
-      "cannot_connect": "Could not refresh the account model list. The existing model is shown.",
+      "cannot_connect": "Could not load models. Check your connection.",
       "administration_failed": "The operation could not be completed. See the explanation above.",
       "invalid_automation_id": "Use letters, numbers, underscores or hyphens for each new automation ID (maximum 128 characters).",
       "conflicting_bulk_selection": "Choose either Select all or Select none for this list, then submit again.",
       "alexa_invalid": "Could not save Alexa settings. Check the details above.",
       "invalid_reasoning_effort": "Select an available reasoning effort.",
-      "unsupported_reasoning_effort": "This model does not support the selected reasoning effort. Choose Model default or an available effort."
+      "unsupported_reasoning_effort": "This model does not support the selected reasoning effort. Choose Model default or an available effort.",
+      "invalid_auth": "Check your provider and credentials.",
+      "no_models": "No eligible models with text and image input were found.",
+      "invalid_model": "Select a listed model."
     },
     "abort": {
       "no_proposals": "No saved proposals are available. Ask the assistant to prepare a configuration change first.",
       "configuration_applied": "Configuration applied. Automations were reloaded if applicable.",
       "configuration_restored": "Saved configuration restored.",
       "alexa_saved": "Alexa settings saved.",
-      "alexa_admin_required": "Alexa settings require an authenticated administrator."
+      "alexa_admin_required": "Alexa settings require an authenticated administrator.",
+      "connected": "Connected. Open the sidebar to chat.",
+      "already_configured": "This account is already connected.",
+      "wrong_provider": "Reopen settings for this service.",
+      "invalid_model": "Refresh the model list.",
+      "router_offline": "Unable to load OpenRouter models. Check the key and network.",
+      "models_unavailable": "Could not load eligible ChatGPT models. Check the connection and permissions.",
+      "pair_failed": "Sign-in failed or expired. Start again from the same administrator session."
     }
   }
 }

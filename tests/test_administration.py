@@ -1270,3 +1270,31 @@ async def test_native_config_entry_rename_retains_restore_authority_and_grants_n
     assert (await manager.read("automation", "renamed_morning"))["alias"] == "Morning"
     await manager.apply_from_options(proposal["proposal_id"], reviewer_id="admin", rollback=True)
     assert await manager.read("automation", "morning") == before
+
+
+async def test_openrouter_permissions_and_tool_support(environment, monkeypatch):
+    from custom_components.chatgpt_assist import config_flow as module
+
+    hass, entry, _, _, _ = environment
+    entry.data = {"provider": "openrouter"}
+    entry.runtime_data.access_token = AsyncMock(return_value="example")
+    monkeypatch.setattr(
+        module.openrouter,
+        "models",
+        AsyncMock(
+            return_value=[
+                {"value": "test", "label": "First", "tools": True},
+                {"value": "other", "label": "Other", "tools": False},
+            ]
+        ),
+    )
+    monkeypatch.setattr(module, "async_get_clientsession", lambda hass: None)
+    monkeypatch.setattr(ChatGPTOptionsFlow, "config_entry", property(lambda self: entry))
+    flow = ChatGPTOptionsFlow()
+    flow.hass = hass
+    form = await flow.async_step_settings()
+    values = validate_settings(form, {"model": "other", "web_search": True})
+    saved = await flow.async_step_settings(values)
+    assert saved["data"]["model_tools"] is False
+    assert saved["data"]["web_search"] is False
+    assert "api_key" not in saved["data"]

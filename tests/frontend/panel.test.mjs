@@ -8,9 +8,11 @@ let browser, server, origin;
 before(async () => {
   await mkdir("test-results", {recursive: true});
   const script = await readFile(new URL("../../custom_components/chatgpt_assist/frontend/panel.js", import.meta.url));
+  const settings = await readFile(new URL("../../custom_components/chatgpt_assist/frontend/settings.js", import.meta.url));
   const markdown = await readFile(new URL("../../custom_components/chatgpt_assist/frontend/vendor/marked.js", import.meta.url));
   server = createServer((request, response) => {
     if (request.url.startsWith("/vendor/marked.js")) { response.writeHead(200, {"Content-Type": "text/javascript"}); response.end(markdown); }
+    else if (request.url.startsWith("/settings.js")) { response.writeHead(200, {"Content-Type": "text/javascript"}); response.end(settings); }
     else if (request.url === "/panel.js") { response.writeHead(200, {"Content-Type": "text/javascript"}); response.end(script); }
     else { response.writeHead(200, {"Content-Type": "text/html"}); response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;height:100%;font-family:system-ui}</style></head><body><script type="module" src="/panel.js"></script></body></html>'); }
   });
@@ -327,4 +329,83 @@ test("mobile attachment validation, removal, send and authenticated download",as
     assert.deepEqual(await page.evaluate(()=>sent.find(m=>m.operation==="send").attachments),[{name:"reminders.txt",data:"ZXhhbXBsZQ=="}]);
     assert.equal(await button("Remove reminders.txt").count(),0);
   } finally {await page.close();}
+});
+async function settingsPage(width,provider="pending",admin=true) {
+  const page=await browser.newPage({viewport:{width,height:840}});
+  await page.goto(origin+"/chatgpt-assist/settings?entry=demo");
+  await page.waitForFunction(()=>customElements.get("chatgpt-assist-panel"));
+  await page.evaluate(({provider,admin})=>{
+    const panel=document.createElement("chatgpt-assist-panel");
+    document.body.append(panel);
+    const server={entry_id:"demo",title:"Household assistant",provider};
+    const model={name:"model",default:"example/vision",selector:{select:{options:[{label:"Example Vision",value:"example/vision"}]}}};
+    const toggle=name=>({name,default:name==="control"});
+    let stage="";
+    panel.hass={user:{id:"example",is_admin:admin},connection:{},callWS:async()=>({agents:[],servers:[server]}),
+      callApi:async (method,url,data)=>{
+        if(method==="DELETE")return;
+        if(!admin)throw Error();
+        if(data.handler)return {flow_id:"setup",menu_options:["connect","settings","review","alexa"]};
+        if(data.next_step_id){
+          stage=data.next_step_id;
+          return {step_id:stage,data_schema:stage==="settings"?[model,...["control","logs_access","history_access","administration"].map(toggle),{name:"automations",schema:[{name:"automation_ids",default:[]},{name:"new_automation_ids"},toggle("automation_apply")]},{name:"dashboards",schema:[{name:"dashboard_paths",default:[]}]},{name:"sensors",schema:[{name:"history_entity_ids",default:[]}]}]:[]};
+        }
+        if(data.provider==="openrouter"&&data.credentials==="dummy"){
+          return {step_id:"model",data_schema:[model]};
+        }
+        if(data.model&&(!data.provider)){
+          window.saved=data;
+          return {type:"abort",reason:"connected"};
+        }
+        throw Error()
+      }};
+  },{provider,admin});
+  return page
+}
+test("setup isolates credentials, selects a provider and saves a verified model",async()=>{
+ const page=await settingsPage(1220);
+ try{
+   await page.getByRole("button",{name:"Sign in with ChatGPT"}).waitFor();
+   await page.screenshot({path:"test-results/chatgpt-setup.png"});
+   await page.getByText("Advanced · Import credential JSON").click();
+   await page.getByLabel("Credential JSON").fill("never reuse");
+   await page.getByRole("button",{name:/OpenRouter/}).click();
+   assert.equal(await page.getByLabel("OpenRouter API key").inputValue(),"");
+   await page.screenshot({path:"test-results/provider-setup.png"});
+   await page.getByLabel("OpenRouter API key").fill("dummy");
+   await page.getByText("Continue →").click();
+   await page.getByText("Save connection").click();
+   await page.getByText("Saved",{exact:true}).waitFor();
+   assert.deepEqual(await page.evaluate(()=>window.saved),{model:"example/vision"});
+   assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+ }finally{await page.close()}
+});
+test("mobile setup, access controls and admin boundary",async()=>{
+ for(const [width,provider,admin] of [[390,"pending",true],[1160,"openrouter",true],[390,"pending",false]]){
+   const page=await settingsPage(width,provider,admin);
+   try{
+     if(!admin){await page.getByText("Administrator access required.").waitFor();continue}
+     if(provider==="pending"){
+       await page.getByRole("button",{name:/OpenRouter/}).click();
+       await page.screenshot({path:"test-results/mobile-setup.png",fullPage:true});
+     }else{
+       await page.getByText("Save changes").waitFor();
+       await page.screenshot({path:"test-results/model-access.png",fullPage:true});
+       await page.getByText("Device control").click();
+       await page.getByText("Save changes").click();
+       await page.getByText("Saved",{exact:true}).waitFor();
+       assert.equal(await page.evaluate(()=>window.saved.control),false);
+     }
+     assert.ok(await page.evaluate(()=>document.body.scrollWidth<=innerWidth))
+   }finally{await page.close()}
+ }
+});
+
+test("chat settings opens the selected service without passing credentials",async()=>{
+  const page=await fixture(1000);
+  try{
+    await page.getByRole("button",{name:"Settings",exact:true}).click();
+    await page.waitForURL("**/chatgpt-assist/settings?entry=account");
+    assert.equal(new URL(page.url()).search,"?entry=account");
+  }finally{await page.close()}
 });

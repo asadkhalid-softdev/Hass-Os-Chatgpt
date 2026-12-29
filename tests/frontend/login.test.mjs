@@ -61,3 +61,60 @@ with tempfile.TemporaryDirectory() as d:
     await browser.close();
   }
 });
+
+test("HTTPS settings to real loopback helper and back without credential copy", {timeout:30000}, async()=>{
+  const helper=spawn("python",["-u","-c",`
+import asyncio
+from scripts import chatgpt_login as h
+def show(url):
+    print(url)
+    return True
+h.webbrowser.open=show
+print(h.new_attempt("urn:uuid:"+str(h.uuid4()),h.CALLBACK)["url"])
+original = h.authorize_url
+def simulate(raw):
+    target,state=original(raw)
+    return h.CALLBACK+"?state="+state+"&code=demo&client_id=example",state
+h.authorize_url=simulate
+asyncio.run(h.relay(None))
+`],{stdio:["ignore","pipe","inherit"]});
+  const lines=createInterface({input:helper.stdout})[Symbol.asyncIterator]();
+  const exit=once(helper,"exit");
+  const browser=await chromium.launch();
+  try{
+    const authorize=(await lines.next()).value;
+    assert.ok((await lines.next()).value.startsWith("Ready"));
+    const context=await browser.newContext();
+    await context.grantPermissions(["local-network-access"],{origin:"https://home.example"});
+    const page=await context.newPage();
+    page.setDefaultTimeout(5000);
+    await context.route("https://home.example/**",route=>route.fulfill({contentType:"text/html",body:"<div id='settings'></div>"}));
+
+    await page.goto("https://home.example/chatgpt-assist/settings");
+    const {readFile}=await import("node:fs/promises");
+    const script=await readFile(new URL("../../custom_components/chatgpt_assist/frontend/settings.js",import.meta.url),"utf8");
+    await page.evaluate(async({script,authorize})=>{
+      const {setup}=await import(URL.createObjectURL(new Blob([script],{type:"text/javascript"})));
+      const hass={callApi:async(method,url,data)=>{
+        if(data.handler)return {flow_id:"demo",menu_options:["connect"]};
+        if(data.next_step_id)return {step_id:"connect"};
+        if(data.credentials==="begin-local-pairing")return {step_id:"pair",description_placeholders:{authorize}};
+        const value=JSON.parse(data.credentials);
+        if(value.code!=="demo"||value.client_id!=="example"||Object.keys(value).length!==3)throw Error();
+        return {step_id:"model",data_schema:[{name:"model",selector:{select:{options:[{label:"Vision",value:"vision"}]}}}]};
+      }};
+      setup(document.querySelector("#settings"),hass,[{title:"Demo",entry_id:"one",provider:"pending"}]);
+    },{script,authorize});
+    await page.getByText("Use a running helper").click();
+    await page.getByText(/Confirm your Home Assistant address/).waitFor({timeout:6000});
+    const address=(await lines.next()).value;
+    assert.ok(address.startsWith("http://127.0.0.1:14551/confirm/"));
+    const popup=await context.newPage();
+    await popup.goto(address);
+    await popup.getByText("https://home.example",{exact:true}).waitFor();
+    await popup.getByText("Continue to ChatGPT").click();
+    await popup.getByText("Return to Home Assistant").waitFor({timeout:4000});
+    await page.getByText("Save connection").waitFor({timeout:6000});
+    assert.equal((await exit)[0],0);
+  }finally{if(helper.exitCode===null)helper.kill();await browser.close()}
+});

@@ -486,6 +486,15 @@ async def websocket_sidebar(hass, connection, msg):
         operation, user_id = msg["operation"], connection.user.id
         if operation == "agents":
             result = {"agents": await backend.agents(user_id)}
+            if connection.user.is_admin and connection.user.is_active:
+                result["servers"] = [
+                    {
+                        "entry_id": item.entry_id,
+                        "title": item.title,
+                        "provider": getattr(item, "data", {}).get("provider", "chatgpt"),
+                    }
+                    for item in backend.entries.values()
+                ]
         elif operation == "history":
             result = await backend.history(user_id, msg.get("entry_id"))
         elif operation == "download":
@@ -538,6 +547,11 @@ async def async_setup_panel(hass: HomeAssistant, entry):
             await backend.load()
             await hass.http.async_register_static_paths(
                 [
+                    StaticPathConfig(
+                        "/chatgpt_assist_static/settings.js",
+                        str(Path(__file__).parent / "frontend" / "settings.js"),
+                        False,
+                    ),
                     StaticPathConfig(ASSET_URL, str(Path(__file__).parent / "frontend" / "panel.js"), False),
                     StaticPathConfig(
                         "/chatgpt_assist_static/vendor/marked.js",
@@ -557,7 +571,7 @@ async def async_setup_panel(hass: HomeAssistant, entry):
                 webcomponent_name="chatgpt-assist-panel",
                 sidebar_title="ChatGPT Assist",
                 sidebar_icon="mdi:chat-outline",
-                module_url=ASSET_URL + "?v=0.12.0",
+                module_url=ASSET_URL + "?v=0.13.0",
                 require_admin=False,
             )
 
