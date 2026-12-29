@@ -592,7 +592,7 @@ async def async_setup_panel(hass: HomeAssistant, entry):
                 webcomponent_name="chatgpt-assist-panel",
                 sidebar_title="ChatGPT Assist",
                 sidebar_icon="mdi:chat-outline",
-                module_url=ASSET_URL + "?v=0.15.0",
+                module_url=ASSET_URL + "?v=0.15.1",
                 require_admin=False,
             )
 

@@ -193,6 +193,64 @@ test("GFM tables and rich Markdown render semantically with safe nested content"
   } finally { await page.close(); }
 });
 
+test("appearance follows HA mode only, overrides survive reload and never touch conversation state",async()=>{
+  const page = await fixture(390,[
+    {role:"user",content:"How warm is the bedroom?",time:1700000000},
+    {role:"assistant",content:"The bedroom is **21 °C**.",time:1700000001}
+  ]);
+  const shell=page.locator(".shell");
+  const bg=()=>shell.evaluate(n=>getComputedStyle(n).backgroundColor);
+  const dark="rgb(33, 33, 33)",light="rgb(255, 255, 255)";
+  const switchMode=(darkMode)=>page.evaluate(darkMode=>{
+    const panel=document.querySelector("chatgpt-assist-panel");
+    panel.style.setProperty("--card-background-color","hotpink");
+    panel.style.setProperty("--primary-text-color","lime");
+    panel.hass={...panel._hass,themes:{darkMode}};
+  },darkMode);
+  try{
+    await switchMode(false);
+    assert.equal(await bg(), light);
+    const input=page.getByRole("textbox",{name:"Your message"});
+    await input.fill("Keep this draft");
+    await switchMode(true);
+    assert.equal(await bg(), dark);
+    assert.equal(await shell.evaluate(n=>getComputedStyle(n).color),"rgb(236, 236, 236)");
+    await page.getByLabel("Chat options").click();
+    assert.ok(await page.getByRole("radio",{name:"Automatic"}).isChecked());
+    await page.getByRole("radio",{name:"ChatGPT Light"}).check();
+    await switchMode(true);
+    assert.equal(await bg(), light);
+    await page.getByRole("radio",{name:"ChatGPT Dark"}).check();
+    await switchMode(false);
+    assert.equal(await bg(),dark);
+    assert.equal(await input.inputValue(),"Keep this draft");
+    await page.screenshot({path:"test-results/appearance.png"});
+    await page.keyboard.press("Escape");
+    assert.equal(await page.getByRole("radio").count(),0);
+    assert.deepEqual(await page.evaluate(()=>Object.entries(localStorage)),[["chatgpt_assist.appearance","dark"]]);
+    assert.equal(await page.evaluate(()=>sent.some(m=>m.operation==="send"||m.operation==="clear")),false);
+    await page.reload();
+    await page.waitForFunction(()=>customElements.get("chatgpt-assist-panel"));
+    await page.evaluate(()=>{
+      const panel=document.createElement("chatgpt-assist-panel");
+      document.body.append(panel);
+      panel.hass={themes:{darkMode:false},user:{id:"example",is_admin:false},connection:{},callWS:async()=>({agents:[],servers:[]})};
+    });
+    assert.equal(await bg(),dark);
+    await page.getByLabel("Chat options").click();
+    await page.getByRole("radio",{name:"Automatic"}).check();
+    assert.equal(await bg(),light);
+    assert.equal(await page.evaluate(()=>localStorage.length),0);
+    await page.evaluate(()=>{
+      const panel=document.querySelector("chatgpt-assist-panel");
+      panel.hass={...panel._hass,themes:{}};
+    });
+    await page.emulateMedia({colorScheme:"dark"});
+    await page.waitForFunction(()=>document.querySelector("chatgpt-assist-panel").dataset.appearance==="dark");
+    assert.equal(await bg(),dark);
+  }finally{await page.close()}
+});
+
 test("wide tables scroll inside mobile messages in light and dark themes", async () => {
   const content = "| Sensor | Minimum | Maximum | Average | Source |\n| --- | ---: | ---: | ---: | --- |\n| Bedroom | 18 °C | 23 °C | 20.5 °C | sensor.bedroom_temperature |\n| Kitchen | 19 °C | 24 °C | 21 °C | sensor.kitchen_temperature |";
   const page = await fixture(390, [{role: "assistant", content, time: 1700000000}]);
@@ -207,9 +265,10 @@ test("wide tables scroll inside mobile messages in light and dark themes", async
     await page.screenshot({path: "/tmp/chatgpt-assist-markdown-mobile.png", fullPage: true});
     await page.evaluate(() => {
       const panel = document.querySelector("chatgpt-assist-panel");
+      panel.hass = {...panel._hass, themes:{darkMode:true}};
       for (const [key, value] of Object.entries({"--primary-background-color":"#111827", "--card-background-color":"#1f2937", "--secondary-background-color":"#283548", "--primary-text-color":"#f3f4f6", "--secondary-text-color":"#b8c1d1", "--divider-color":"#435166"})) panel.style.setProperty(key, value);
     });
-    assert.equal(await page.getByRole("columnheader", {name: "Sensor"}).evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(40, 53, 72)");
+    assert.equal(await page.getByRole("columnheader", {name: "Sensor"}).evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(48, 48, 48)");
     await page.screenshot({path: "/tmp/chatgpt-assist-markdown-dark.png", fullPage: true});
   } finally { await page.close(); }
 });
@@ -321,6 +380,10 @@ test("mobile attachment validation, removal, send and authenticated download",as
     await attach("reminders.txt");
     await button("Remove reminders.txt").waitFor();
     await page.screenshot({path:"test-results/files.png"});
+    await page.getByLabel("Chat options").click();
+    await page.getByRole("radio",{name:"ChatGPT Dark"}).check();
+    await page.getByLabel("Chat options").click();
+    await page.screenshot({path:"test-results/files-dark.png"});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
     const input=page.getByRole("textbox",{name:"Your message"});
     await input.fill("Summarize");
@@ -393,6 +456,21 @@ async function settingsPage(width,provider="pending",admin=true,voiceEnabled=fal
   },{provider,admin,voiceEnabled});
   return page
 }
+test("settings share the independent chat palette without reloading the form",async()=>{
+  const page=await settingsPage(390,"openrouter");
+  try{
+    await page.getByText("Save changes").waitFor();
+    await page.getByLabel("Reasoning effort",{exact:true}).selectOption("high");
+    await page.getByLabel("Appearance",{exact:true}).selectOption("dark");
+    assert.equal(await page.locator("header").filter({hasText:"Settings"}).evaluate(n=>getComputedStyle(n).backgroundColor),"rgb(33, 33, 33)");
+    assert.equal(await page.getByLabel("Reasoning effort",{exact:true}).inputValue(),"high");
+    await page.screenshot({path:"test-results/settings-dark.png"});
+    assert.ok(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
+    await page.getByLabel("Appearance",{exact:true}).selectOption("light");
+    assert.equal(await page.locator("header").filter({hasText:"Settings"}).evaluate(n=>getComputedStyle(n).backgroundColor),"rgb(255, 255, 255)");
+  }finally{await page.close()}
+});
+
 test("Alexa guided setup, live pairing, speaker test and disable on mobile",async()=>{
  const page=await settingsPage(390,"codex");
  try{

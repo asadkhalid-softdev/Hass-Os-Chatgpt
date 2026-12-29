@@ -107,6 +107,10 @@ If the integration is missing, restart Home Assistant and check the installation
 
 Install the update in **Settings → Updates** or replace the integration directory for a manual installation. Restart Home Assistant Core to load the updated integration, then refresh your browser. A full host reboot is unnecessary. Existing connections keep their credentials. Device login users update the companion app separately under **Settings → Apps**. The desktop helper is only needed for desktop sign-in or reauthentication. Changing just the desktop helper needs no Home Assistant restart.
 
+## Change the chat theme
+
+Open **ChatGPT Assist → ⋯ → Appearance** and choose **Automatic**, **ChatGPT Light** or **ChatGPT Dark**. Automatic follows Home Assistant's light or dark mode. Chat and settings use their own white and charcoal palettes, independent of the Home Assistant background. Your choice is saved in this browser.
+
 ## Connect an Echo
 
 Open **ChatGPT Assist → Settings → Alexa**. Connect your custom skill, choose a dedicated non-administrator voice user and select **Enable & continue**. Open the skill on the Echo. Match its spoken code to the speaker in Alexa Media Player and select **Pair Echo**. If already paired, choose **Test speaker** and check **Recent activity** while asking a question. [Alexa setup and troubleshooting](docs/ALEXA.md#when-alexa-says-there-was-a-problem).

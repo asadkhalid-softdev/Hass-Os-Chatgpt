@@ -11,6 +11,18 @@ The integration adds **ChatGPT Assist** to the Home Assistant sidebar. The front
 
 The panel uses your existing ChatGPT conversation agent, model and permissions. The header indicates administrator log access and direct automation updates when available. Direct automation mode can apply requested changes without a separate dialog; dashboard changes still require Configure review. Assist and voice pipelines continue to work. Selecting an assistant switches to that account’s own history; it does not send a message. If no assistant is available, use **Refresh assistants** or check the integration settings. Assistants with configuration administration enabled are available only to authenticated administrators.
 
+## Appearance
+
+Open the **⋯** menu in the chat header. Select **Automatic**, **ChatGPT Light** or **ChatGPT Dark**. Administrators can also change the same setting from the drop-down in the settings header.
+
+- **Automatic** follows the Home Assistant light or dark mode, falling back to the device preference if the mode is unavailable.
+- **ChatGPT Light** keeps a white background and dark text.
+- **ChatGPT Dark** keeps a charcoal background and soft white text.
+
+Both palettes use their own colors throughout chat, attachments, memory, Markdown and settings. Changes apply immediately. Your draft, chat and unsaved settings stay in place.
+
+Only the appearance preference is saved in browser local storage. It applies to all services in this browser on this Home Assistant site. Set it separately on other devices. Choosing **Automatic** removes the saved override. If storage is unavailable, the selection applies for the current page.
+
 ## Settings
 
 Administrators can use the Settings button beside Memory to open `/chatgpt-assist/settings`. Select a service to manage its connection, model, permissions, Alexa pairing and pending changes. To connect another provider, add a separate service from the integration page. An unconnected service has no chat agent yet.

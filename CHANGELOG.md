@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.15.1
+
+- Choose **Automatic**, **ChatGPT Light** or **ChatGPT Dark** from the chat's **⋯ → Appearance** menu or the settings header. The choice is saved locally in the browser.
+- Chat and settings use independent white and charcoal backgrounds. Automatic follows the Home Assistant mode without importing its theme colors.
+- Restart Home Assistant Core after updating the integration, then refresh your browser. The Device Login app does not need an update.
+
 ## 0.15.0
 
 - Connect Alexa with guided setup, automatic pairing-code discovery and individual Echo controls. Existing pairings stay in place.
