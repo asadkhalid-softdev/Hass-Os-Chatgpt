@@ -86,7 +86,7 @@ If browser policy blocks loopback access, use [Advanced · Import credential JSO
 
 ### Choose reasoning effort
 
-All three connection methods show **Reasoning effort** below the model during setup and under **ChatGPT Assist → Settings → Model & access**. Choose **Model default** to let the provider decide, or try **Low** for faster voice replies if available. Save changes to apply the choice to sidebar chat, Assist and Alexa.
+All three connection methods show **Reasoning effort** below the model during setup and under **ChatGPT Assist → Settings → Model & access**. Choose **Model default** to let the provider decide, or try **Low** for faster voice replies if available. Available levels vary by model. **Ultra** appears only when the model explicitly lists it. Save changes to apply the choice to sidebar chat, Assist and Alexa.
 
 For phone sign-in, update **ChatGPT Assist Device Login** to **0.14.1** or newer under **Settings → Apps** and start it. Version 0.14.0 of the app only supports the default. You can keep your existing connection. [See how available levels are selected](docs/REASONING.md).
 

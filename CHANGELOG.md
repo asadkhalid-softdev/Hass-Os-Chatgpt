@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.14.2
+
+- Choose **Reasoning effort** during setup and under **Model & access** for ChatGPT device login, ChatGPT desktop sign-in and OpenRouter. **Ultra** is available only on models that explicitly report it.
+- After updating the integration, restart Home Assistant Core and refresh the browser. For device login, update and start the **ChatGPT Assist Device Login** app under **Settings → Apps**. Version **0.14.1** of that app already supports this release.
+
 ## 0.14.1
 
 - Choose **Reasoning effort** during setup and in **Model & access** for ChatGPT device login, ChatGPT desktop sign-in and OpenRouter. Switching models keeps a compatible level and explains when it resets to default.

@@ -47,7 +47,7 @@ async def test_require_personal_chatgpt(account):
     assert server.rpc.await_count == 1
 
 
-@pytest.mark.parametrize("effort", [None, "high"])
+@pytest.mark.parametrize("effort", [None, "high", "ultra"])
 async def test_ephemeral_codex_request(effort):
     server = bridge.Server(None)
     server.rpc = AsyncMock(
@@ -55,7 +55,13 @@ async def test_ephemeral_codex_request(effort):
             {"account": {"type": "chatgpt", "planType": "plus"}},
             {
                 "data": [
-                    {**MODEL, "supportedReasoningEfforts": [{"reasoningEffort": "high"}]},
+                    {
+                        **MODEL,
+                        "supportedReasoningEfforts": [
+                            {"reasoningEffort": "high"},
+                            {"reasoningEffort": "ultra"},
+                        ],
+                    },
                     {**MODEL, "model": "hidden", "hidden": True},
                     {"model": "text", "inputModalities": ["text"]},
                 ]

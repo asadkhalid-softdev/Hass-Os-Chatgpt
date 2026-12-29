@@ -30,7 +30,7 @@ from .administration import AdministrationError, scopes
 from .api import ModelError, available_models
 from .auth import AuthError, ConnectionError, exchange, new_attempt, validate_import
 from .compat import schema as vol
-from .const import DOMAIN, REASONING_EFFORTS, reasoning_efforts
+from .const import DOMAIN, REASONING_EFFORTS, STANDARD_REASONING_EFFORTS, reasoning_efforts
 from .history import choices as history_choices
 
 SETTINGS_SECTIONS = {
@@ -120,7 +120,7 @@ def effort_map(rows, provider):
         model = row["value"]
         desktop = provider not in ("codex", "openrouter")
         allowed = reasoning_efforts(model) if desktop else REASONING_EFFORTS
-        advertised = row.get("efforts", allowed if desktop else [])
+        advertised = row.get("efforts", STANDARD_REASONING_EFFORTS if desktop else [])
         if not isinstance(advertised, (tuple, list)):
             advertised = []
         result[model] = [e for e in allowed if e == "default" or e in advertised]

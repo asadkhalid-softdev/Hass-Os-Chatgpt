@@ -529,7 +529,7 @@ async def test_model_specific_effort_settings(environment, monkeypatch, provider
     entry.data = {"provider": provider, "device_session": "demo"}
     entry.runtime_data.access_token = AsyncMock(return_value="fake")
     rows = [
-        {"value": "test", "label": "Vision", "tools": True, "efforts": ["low", "high", "bogus"]},
+        {"value": "test", "label": "Vision", "tools": True, "efforts": ["low", "high", "ultra", "bogus"]},
         {"value": "other", "label": "Simple", "tools": True, "efforts": []},
     ]
     monkeypatch.setattr(flows.codex, "call", AsyncMock(return_value={"models": rows}))
@@ -541,24 +541,24 @@ async def test_model_specific_effort_settings(environment, monkeypatch, provider
     flow.hass = hass
     form = await flow.async_step_settings()
     assert json.loads(form["description_placeholders"]["efforts"]) == {
-        "test": ["default", "low", "high"],
+        "test": ["default", "low", "high", "ultra"],
         "other": ["default"],
     }
     bad = await flow.async_step_settings(
-        validate_settings(form, {"model": "other", "reasoning_effort": "high"})
+        validate_settings(form, {"model": "other", "reasoning_effort": "ultra"})
     )
     assert bad["errors"]["reasoning_effort"] == "unsupported_reasoning_effort"
-    saved = await flow.async_step_settings(validate_settings(form, {"reasoning_effort": "high"}))
-    assert saved["data"]["reasoning_effort"] == "high"
+    saved = await flow.async_step_settings(validate_settings(form, {"reasoning_effort": "ultra"}))
+    assert saved["data"]["reasoning_effort"] == "ultra"
     entry.options.update(saved["data"])
-    assert suggested_settings(await flow.async_step_settings())["reasoning_effort"] == "high"
+    assert suggested_settings(await flow.async_step_settings())["reasoning_effort"] == "ultra"
     if provider == "codex":
         entry.runtime_data.access_token.assert_not_called()
 
 
 async def test_reasoning_options_preserve_defaults_save_and_validate(environment, monkeypatch):
     from custom_components.chatgpt_assist import config_flow as flow_module
-    from custom_components.chatgpt_assist.const import REASONING_EFFORTS
+    from custom_components.chatgpt_assist.const import STANDARD_REASONING_EFFORTS
 
     hass, entry, _, _, _ = environment
     entry.runtime_data.access_token = AsyncMock(return_value="fake")
@@ -574,7 +574,7 @@ async def test_reasoning_options_preserve_defaults_save_and_validate(environment
     assert values["reasoning_effort"] == "default"
     fields = {key.schema: value for key, value in settings_fields(form).items()}
     assert [choice["value"] for choice in fields["reasoning_effort"].config["options"]] == list(
-        REASONING_EFFORTS
+        STANDARD_REASONING_EFFORTS
     )
     original_grants = {
         key: values[key] for key in ("automation_ids", "dashboard_paths", "history_entity_ids")
@@ -588,7 +588,7 @@ async def test_reasoning_options_preserve_defaults_save_and_validate(environment
     with pytest.raises(vol.Invalid):
         validate_settings(reopened, {"reasoning_effort": "ultra"})
     invalid = await flow.async_step_settings({**values, "reasoning_effort": "ultra"})
-    assert invalid["errors"]["reasoning_effort"] == "invalid_reasoning_effort"
+    assert invalid["errors"]["reasoning_effort"] == "unsupported_reasoning_effort"
 
 
 async def test_model_change_rejects_minimal_and_old_invalid_setting_is_not_silently_saved(

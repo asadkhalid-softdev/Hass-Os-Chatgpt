@@ -8,11 +8,11 @@ Choose a level under the model during setup, or open **ChatGPT Assist → Settin
 
 ## Available levels
 
-The dropdown can show **None**, **Minimal**, **Low**, **Medium**, **High**, **Extra high** and **Maximum**. None explicitly requests no reasoning where supported. It is different from letting the provider decide.
+The dropdown can show **None**, **Minimal**, **Low**, **Medium**, **High**, **Extra high**, **Maximum** and **Ultra**. Ultra requires integration 0.14.2 or newer and appears only if the selected model reports support. Ultra can use considerably more allowance and may exceed voice response timeouts. None explicitly requests no reasoning where supported. It is different from letting the provider decide.
 
 | Connection | How the list is chosen |
 | --- | --- |
-| ChatGPT device login | The companion app reads supported levels from Codex and checks the selected level before each turn. The integration supports levels through Maximum. Automatic delegation and long-running modes are excluded. |
+| ChatGPT device login | The companion app reads supported levels from Codex and checks the selected level before each turn. Long-running Persistent mode is excluded. Choosing Ultra does not enable any additional Home Assistant tools. |
 | ChatGPT desktop sign-in | The integration uses reported reasoning levels when present. Otherwise it offers standard settings with known model restrictions. |
 | OpenRouter | The integration uses the model's reported effort list. When only general reasoning support is advertised, it offers Low, Medium and High. Actual support can vary by upstream provider. |
 

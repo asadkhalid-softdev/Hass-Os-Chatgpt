@@ -531,7 +531,7 @@ class ChatGPTAssistPanel extends HTMLElement {
         this._settingsHost.textContent="Loading settings…";
         let setup;
         try {
-          ({setup}=await import("./settings.js?v=0.14.1"));
+          ({setup}=await import("./settings.js?v=0.14.2"));
         } catch {
           if(generation===this._generation)this._settingsHost.textContent="Settings could not load. Refresh the page after updating Home Assistant.";
           return;

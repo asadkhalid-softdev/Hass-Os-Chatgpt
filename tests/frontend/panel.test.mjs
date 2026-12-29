@@ -339,8 +339,8 @@ async function settingsPage(width,provider="pending",admin=true) {
     document.body.append(panel);
     const server={entry_id:"demo",title:"Household assistant",provider};
     const model={name:"model",default:"example/vision",selector:{select:{options:[{label:"Example Vision",value:"example/vision"},{label:"Simple",value:"simple"},{label:"Fast",value:"fast"}]}}};
-    const effort={name:"reasoning_effort",default:"default",selector:{select:{options:["default","low","high"].map(value=>({value,label:value==="default"?"Model default":value}))}}};
-    const levels={efforts:JSON.stringify({"example/vision":["default","low","high"],simple:["default"],fast:["default","low"]})};
+    const effort={name:"reasoning_effort",default:"default",selector:{select:{options:["default","low","high","ultra"].map(value=>({value,label:value==="default"?"Model default":value}))}}};
+    const levels={efforts:JSON.stringify({"example/vision":["default","low","high","ultra"],simple:["default"],fast:["default","low"]})};
     const toggle=name=>({name,default:name==="control"});
     let stage="";
     panel.hass={user:{id:"example",is_admin:admin},connection:{},callWS:async()=>({agents:[],servers:[server]}),
@@ -409,7 +409,8 @@ test("effort options follow the selected model for every connection",async()=>{
    try{
      const effort=page.getByLabel("Reasoning effort",{exact:true});
      const model=page.getByLabel("Model",{exact:true});
-     await effort.selectOption("high");
+     await effort.selectOption("ultra");
+     await page.getByText(/Ultra can take longer/).waitFor();
      await model.selectOption("fast");
      assert.equal(await effort.inputValue(),"default");
      assert.equal(await effort.locator("option").count(),2);

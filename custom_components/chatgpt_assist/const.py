@@ -2,7 +2,9 @@
 
 DOMAIN = "chatgpt_assist"
 NAME = "ChatGPT Assist"
-REASONING_EFFORTS = ("default", "none", "minimal", "low", "medium", "high", "xhigh", "max")
+STANDARD_REASONING_EFFORTS = ("default", "none", "minimal", "low", "medium", "high", "xhigh", "max")
+# Ultra is opt-in and must be explicitly advertised by the selected model.
+REASONING_EFFORTS = (*STANDARD_REASONING_EFFORTS, "ultra")
 ISSUER = "https://auth.openai.com"
 AUTHORIZE_URL = f"{ISSUER}/api/accounts/authorize"
 TOKEN_URL = f"{ISSUER}/api/accounts/oauth/token"

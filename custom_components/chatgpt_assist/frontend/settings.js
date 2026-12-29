@@ -415,7 +415,9 @@ export function setup(host, hass, servers, requested) {
             (effort.disabled
               ? "No custom levels reported for this model." +
                 (device ? " Check for updates to ChatGPT Assist Device Login." : "")
-              : "Lower effort usually replies faster. Higher effort may use more of your allowance.");
+              : field.value === "ultra"
+                ? "Ultra can take longer and use more of your allowance. Voice requests may time out."
+                : "Lower effort usually replies faster. Higher effort may use more of your allowance.");
         }
         if (effort) {
           effort.parentNode.append(hint);

@@ -3,7 +3,7 @@
 
 async def async_get_config_entry_diagnostics(hass, entry):
     return {
-        "integration_version": "0.14.1",
+        "integration_version": "0.14.2",
         "model": entry.options.get("model"),
         "control_enabled": entry.options.get("control", False),
         "provider": entry.data.get("provider", "chatgpt"),

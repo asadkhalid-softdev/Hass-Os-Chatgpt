@@ -55,7 +55,9 @@ async def test_required_preview_fields_and_complete_output():
     assert not {"temperature", "max_output_tokens", "previous_response_id"} & session.payload.keys()
 
 
-@pytest.mark.parametrize("effort", ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"])
+@pytest.mark.parametrize(
+    "effort", ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+)
 async def test_reasoning_effort_is_sent_as_responses_configuration(effort):
     session = Session([{"type": "response.completed", "response": {"status": "completed", "output": []}}])
     await api.response(session, "secret", "model", [], [], reasoning_effort=effort)
@@ -69,7 +71,7 @@ async def test_reasoning_effort_is_sent_as_responses_configuration(effort):
 async def test_invalid_reasoning_effort_never_sends_request():
     session = Session([])
     with pytest.raises(api.ModelError, match="Invalid reasoning effort"):
-        await api.response(session, "secret", "model", [], [], reasoning_effort="ultra")
+        await api.response(session, "secret", "model", [], [], reasoning_effort="unrecognized")
     assert not hasattr(session, "payload")
 
 
