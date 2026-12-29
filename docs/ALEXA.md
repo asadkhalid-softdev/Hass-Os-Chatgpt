@@ -53,7 +53,17 @@ question; it will use the shared conversation history.
 5. On the console's skills list, copy your custom skill ID. It starts with `amzn1.ask.skill.`. Paste it into ChatGPT Assist, choose a dedicated non-administrator voice user and select **Enable & continue**. Leave configuration access off for this service. Anyone near a paired Echo can use the selected user's permissions and shared history.
 6. On one physical Echo, say “Alexa, open” followed by your invocation name. The speaker reads a six-digit code. Match it to the code that appears automatically in the panel. Select that Echo's Alexa Media Player entity and choose **Pair Echo**. The developer simulator is a separate device.
 7. Select **Test speaker**, then ask a harmless question through the skill. Check **Recent activity** to see how far the request got. Repeat for other Echos.
-8. To correct a mapping, expand **Change or unpair** and choose another speaker. **Unpair Echo** removes that device's access. **Disable voice access** stops all voice requests for this service while keeping its pairings. Changing the skill ID clears pairings. Removing a service removes its bridge configuration.
+8. To change where a reply plays, expand **Change or unpair** and choose another speaker.
+
+## Remove an Alexa connection
+
+Open **ChatGPT Assist → Settings**, select the service with the old connection, then open **Alexa**.
+
+- To pause all Echos and keep the pairings, select **Disable voice access**.
+- To remove one Echo, expand **Change or unpair** on its card and select **Unpair Echo**. When voice is off, expand **Remove pairing** instead.
+- To start over or switch Amazon accounts, scroll to **Disconnect Alexa** and confirm the service name. This clears the saved skill, voice user, Amazon account link and all Echo pairings for that service, even when voice is off. Your assistant sign-in, chats, other services, Amazon developer skill and Alexa Media Player setup stay in place.
+
+To reconnect, select **Enable & continue** after entering the skill ID and choosing the voice user. Once voice is enabled, open the skill on each Echo to get a new code.
 
 These settings are stored separately from normal model/chat options; saving them does
 not reset the stable sidebar configuration or reload the conversation agent.
@@ -139,6 +149,8 @@ budget on the target devices/region and lower it if necessary.
 - [AlexaPy documentation and unofficial API caveat](https://alexapy.readthedocs.io/en/stable/index.html)
 
 ## When Alexa says there was a problem
+
+If **Enable & continue** leaves the page showing **Voice off**, check that you selected the right service. After an integration update, restart Home Assistant Core and refresh the page. If you see **Voice status unavailable**, select **Check again**. If your Echo is already listed as paired, try **Test speaker** before removing it.
 
 Leave **ChatGPT Assist → Settings → Alexa** open while you try a harmless question. Say “Alexa, open” followed by your skill's invocation name. After the prompt, ask “What is two plus two?” The skill should say “Let me check.” The final answer arrives separately through Alexa Media Player.
 

@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.15.2
+
+- Alexa settings now check live voice status after **Enable & continue**. If the check fails, the page offers **Check again** instead of reporting success.
+- Use **Disconnect Alexa** to clear the selected service’s saved skill, Amazon account link and Echo pairings. You can also unpair an individual Echo while voice access is off.
+- Restart Home Assistant Core after updating the integration, then refresh your browser. The Device Login app does not need an update.
+
 ## 0.15.1
 
 - Choose **Automatic**, **ChatGPT Light** or **ChatGPT Dark** from the chat's **⋯ → Appearance** menu or the settings header. The choice is saved locally in the browser.

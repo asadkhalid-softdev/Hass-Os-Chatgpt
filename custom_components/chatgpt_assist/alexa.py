@@ -110,6 +110,7 @@ class AlexaBridge:
         self.tasks = {}
         self.certificates = {}
         self.activity = {}
+        self.revisions = {}
         self.lock = asyncio.Lock()
         self.verify_lock = asyncio.Semaphore(2)
         self.store = Store(hass, 1, f"{DOMAIN}.alexa", private=True)
@@ -159,10 +160,22 @@ class AlexaBridge:
             key=lambda item: item["label"].casefold(),
         )
 
-    async def speaker_action(self, entry_id, action, key=None, target=None):
+    def revision(self, entry_id):
+        """Opaque marker so an old confirmation cannot remove a new connection."""
+        if entry_id not in self.revisions:
+            self.revisions[entry_id] = secrets.token_hex(16)
+        return self.revisions[entry_id]
+
+    async def speaker_action(self, entry_id, action, key=None, target=None, *, revision=None):
         """Authenticated admin controls. Resolve a speaker only from signed discoveries."""
         if entry_id not in self.entries:
             raise PanelError("This service is unavailable.")
+        if action == "disconnect":
+            if not revision:
+                raise PanelError("Refresh Alexa settings before disconnecting.")
+            await self.forget_connection(entry_id, revision)
+            return {"message": "Alexa disconnected."}
+        before = self.revision(entry_id)
         settings = self.settings.get(entry_id, {})
         enabled = settings.get("enabled", False)
         notify = self.hass.services.has_service("notify", "alexa_media")
@@ -170,9 +183,9 @@ class AlexaBridge:
         if action != "status":
             item = self.pending.get(key)
             if (
-                not enabled
+                (not enabled and action != "unpair")
                 or not item
-                or item["skill_id"] != settings["skill_id"]
+                or item["skill_id"] != settings.get("skill_id")
                 or (settings.get("account_id") and settings["account_id"] != item["account_id"])
                 or settings is not self.settings.get(entry_id)
             ):
@@ -193,7 +206,14 @@ class AlexaBridge:
                     changed = copy.deepcopy(settings)
                     del changed["devices"][item["device_id"]]
                     self.settings[entry_id] = changed
-                    self.pending.pop(key, None)
+                    self.revisions.pop(entry_id, None)
+                    if not any(
+                        other != entry_id
+                        and state.get("skill_id") == settings["skill_id"]
+                        and item["device_id"] in state.get("devices", {})
+                        for other, state in self.settings.items()
+                    ):
+                        self.pending.pop(key, None)
                     await self.save()
             elif action == "test":
                 if issue or not notify or not self.target_valid(paired):
@@ -216,6 +236,8 @@ class AlexaBridge:
                 raise PanelError("Unknown speaker action.")
             return {"message": "Echo paired." if action == "pair" else "Echo unpaired."}
 
+        if before != self.revision(entry_id):
+            raise PanelError("Alexa settings changed. Refresh and try again.")
         devices = []
         for option in self.pairing_choices(entry_id):
             item = self.pending[option["value"]]
@@ -234,6 +256,10 @@ class AlexaBridge:
                 )
         return {
             "enabled": enabled,
+            "connected": bool(
+                settings.get("skill_id") or settings.get("account_id") or settings.get("devices")
+            ),
+            "revision": self.revision(entry_id),
             "issue": issue,
             "notify": notify,
             "devices": devices,
@@ -327,6 +353,7 @@ class AlexaBridge:
                 values["account_id"] = pending["account_id"]
                 values["devices"][pending["device_id"]] = target
             self.settings[entry_id] = values
+            self.revisions.pop(entry_id, None)
             if not same_skill:
                 self.activity.pop(entry_id, None)
             await self.save()
@@ -564,6 +591,10 @@ class AlexaBridge:
     async def unload(self, entry_id):
         self.entries.pop(entry_id, None)
         self.activity.pop(entry_id, None)
+        self.revisions.pop(entry_id, None)
+        await self.cancel_questions(entry_id)
+
+    async def cancel_questions(self, entry_id):
         tasks = [job[1] for job in list(self.tasks.values()) if job[2] == entry_id]
         for task in tasks:
             task.cancel()
@@ -572,14 +603,29 @@ class AlexaBridge:
 
     async def remove_entry(self, entry_id):
         await self.unload(entry_id)
+        await self.forget_connection(entry_id)
+
+    async def forget_connection(self, entry_id, revision=None):
+        """Remove Alexa only. Preserve the service, user history and replay protection."""
         async with self.lock:
-            settings = self.settings.pop(entry_id, {})
-            self.pending = {
-                key: value
-                for key, value in self.pending.items()
-                if value["skill_id"] != settings.get("skill_id")
-            }
-            await self.save()
+            if revision is not None and revision != self.revision(entry_id):
+                raise PanelError("The Alexa connection changed. Reopen Alexa settings before disconnecting.")
+            old = self.settings.pop(entry_id, None)
+            if old is None:
+                return
+            previous = self.pending
+            skill = old.get("skill_id")
+            if skill and not any(item.get("skill_id") == skill for item in self.settings.values()):
+                self.pending = {key: item for key, item in previous.items() if item["skill_id"] != skill}
+            try:
+                await self.save()
+            except Exception:
+                self.settings[entry_id] = old
+                self.pending = previous
+                raise PanelError("Could not save the disconnection. Check Home Assistant storage.") from None
+            self.revisions.pop(entry_id, None)
+            self.activity.pop(entry_id, None)
+        await self.cancel_questions(entry_id)
 
 
 class AlexaView(HomeAssistantView):

@@ -719,3 +719,68 @@ async def test_alexa_partial_pairing_cannot_clear_existing(bridge):
     with pytest.raises(PanelError, match="both"):
         await manager.configure("account", before, None, target)
     assert manager.settings["account"] == before
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_disconnect_alexa_only(bridge, enabled):
+    manager, hass, backend, entry, _, calls, _, target = bridge
+    original_options = copy.deepcopy(entry.options)
+    await manager.configure("account", {**manager.settings["account"], "enabled": enabled})
+    state = await manager.speaker_action("account", "status")
+    assert state["connected"] and state["enabled"] is enabled
+    assert state["devices"][0]["target"] == target
+    manager.pending["different"] = {"skill_id": "other", "device_id": "other", "account_id": "other"}
+    manager.seen["replay"] = 1
+    before = copy.deepcopy(backend.records)
+    with pytest.raises(PanelError):
+        await manager.speaker_action("account", "disconnect")
+    await manager.speaker_action("account", "disconnect", revision=state["revision"])
+    assert "account" in manager.entries and manager.entries["account"] is entry
+    assert entry.options == original_options and backend.records == before and not calls
+    assert not (await manager.speaker_action("account", "status"))["connected"]
+    assert "account" not in manager.settings
+    assert list(manager.pending) == ["different"]
+    with pytest.raises(alexa_security.AlexaSecurityError):
+        await manager.accept(envelope())
+    recovered = alexa.AlexaBridge(hass)
+    await recovered.load()
+    assert "account" not in recovered.settings
+    assert recovered.seen == {"replay": 1} and list(recovered.pending) == ["different"]
+
+
+async def test_disconnect_rejects_stale_request_and_retains_shared_discoveries(bridge):
+    manager = bridge[0]
+    state = await manager.speaker_action("account", "status")
+    manager.settings["other"] = {**manager.settings["account"], "enabled": False}
+    await manager.configure("account", {**manager.settings["account"], "limit": 321})
+    with pytest.raises(PanelError, match="changed"):
+        await manager.speaker_action("account", "disconnect", revision=state["revision"])
+    assert manager.settings["account"]["limit"] == 321
+    state = await manager.speaker_action("account", "status")
+    await manager.speaker_action("account", "disconnect", revision=state["revision"])
+    assert manager.pending and manager.settings["other"]["devices"]
+    item = state["devices"][0]
+    with pytest.raises(PanelError):
+        await manager.speaker_action("account", "unpair", item["value"], item["target"])
+    assert manager.settings["other"]["devices"]
+
+
+async def test_disabled_allows_unpair_but_not_test_or_pair(bridge):
+    manager = bridge[0]
+    await manager.configure("account", {**manager.settings["account"], "enabled": False})
+    item = (await manager.speaker_action("account", "status"))["devices"][0]
+    for action in ("pair", "test"):
+        with pytest.raises(PanelError):
+            await manager.speaker_action("account", action, item["value"], item["target"])
+    await manager.speaker_action("account", "unpair", item["value"], item["target"])
+    assert not manager.settings["account"]["devices"]
+    assert manager.settings["account"]["account_id"] and not manager.settings["account"]["enabled"]
+
+
+async def test_disconnect_storage_failure_rolls_back(bridge, monkeypatch):
+    manager = bridge[0]
+    state = await manager.speaker_action("account", "status")
+    monkeypatch.setattr(manager, "save", AsyncMock(side_effect=OSError()))
+    with pytest.raises(PanelError, match="storage"):
+        await manager.speaker_action("account", "disconnect", revision=state["revision"])
+    assert state == await manager.speaker_action("account", "status")

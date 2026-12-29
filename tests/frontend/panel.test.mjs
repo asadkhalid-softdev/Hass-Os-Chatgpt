@@ -407,11 +407,19 @@ async function settingsPage(width,provider="pending",admin=true,voiceEnabled=fal
     const toggle=name=>({name,default:name==="control"});
     let stage="";
     const skillId="amzn1.ask.skill.example";
-    const voice = window.voice={enabled:voiceEnabled,notify:true,issue:"",devices:[],
+    const voice = window.voice={enabled:voiceEnabled,connected:voiceEnabled,revision:"one",notify:true,issue:"",devices:[],
       targets:[{value:"media_player.study",label:"Study Echo"}],activity:[]};
     panel.hass={user:{id:"example",is_admin:admin},connection:{},callWS:async(msg)=>{
       if(msg.operation!=="alexa")return {agents:[],servers:[server]};
-      if(msg.speaker_action==="status")return voice;
+      if(msg.speaker_action==="status"){
+        if(window.statusOffline)throw Error();
+        return voice;
+      }
+      if(msg.speaker_action==="disconnect" && msg.revision===voice.revision){
+        voice.devices=[];voice.enabled=false;voice.connected=false;
+        window.didDisconnect=true;
+        return {message:"Alexa disconnected."};
+      }
       window.speakerCall=msg;
       if(msg.speaker_action==="pair"){
         assertTarget(msg);
@@ -428,12 +436,12 @@ async function settingsPage(width,provider="pending",admin=true,voiceEnabled=fal
         if(!admin)throw Error();
         if(data.handler)return {flow_id:"setup",menu_options:["connect","settings","review","alexa"]};
         if(data.next_step_id==="alexa")return {step_id:"alexa",
-          description_placeholders:{endpoint:"/api/chatgpt_assist/alexa",external:"https://example.org/api/chatgpt_assist/alexa",configured:voice.enabled?"yes":"",paired:"0"},
-          data_schema:[{name:"enabled",default:voice.enabled},{name:"skill_id",default:voice.enabled?skillId:""},
+          description_placeholders:{endpoint:"/api/chatgpt_assist/alexa",external:"https://example.org/api/chatgpt_assist/alexa",configured:"",paired:"0"},
+          data_schema:[{name:"enabled",default:voice.enabled},{name:"skill_id",default:voice.connected?skillId:""},
           {name:"user_id",default:voice.enabled?"voice":"",selector:{select:{options:[{label:"Echo user",value:"voice"}]}}},
           {name:"limit",default:450}]};
         if("enabled" in data && "skill_id" in data){
-          window.voiceConfig=data;voice.enabled=data.enabled;
+          window.voiceConfig=data;voice.enabled=data.enabled&&!window.rejectEnable;voice.connected=true;
           return {type:"abort",reason:"alexa_saved"};
         }
         if(data.next_step_id){
@@ -496,6 +504,46 @@ test("Alexa guided setup, live pairing, speaker test and disable on mobile",asyn
    await page.getByText("Disable voice access").click();
    await page.getByText("Enable & continue").waitFor();
    assert.equal(await page.evaluate(()=>window.voiceConfig.enabled),false);
+ }finally{await page.close()}
+});
+
+test("Alexa stays manageable with missing configured placeholder and disconnect requires confirmation",async()=>{
+ const page=await settingsPage(390,"codex",true,true);
+ try{
+   await page.getByRole("button",{name:"Alexa",exact:true}).click();
+   await page.getByText("Voice enabled",{exact:true}).waitFor();
+   await page.getByText("Disable voice access",{exact:true}).click();
+   await page.getByText("Voice off",{exact:true}).waitFor();
+   const disconnect=page.getByRole("button",{name:"Disconnect Alexa",exact:true});
+   page.once("dialog", dialog=>dialog.dismiss());
+   await disconnect.click();
+   assert.equal(await page.evaluate(()=>!!window.didDisconnect),false);
+   page.once("dialog", dialog=>dialog.accept());
+   await disconnect.click();
+   await page.getByText(/Alexa disconnected/).waitFor();
+   assert.equal(await page.evaluate(()=>window.didDisconnect),true);
+   assert.equal(await page.getByLabel("Alexa skill ID",{exact:true}).inputValue(),"");
+   assert.equal(await disconnect.count(),0);
+ }finally{await page.close()}
+});
+
+test("Alexa never claims an unverified enable succeeded",async()=>{
+ const page=await settingsPage(1100,"codex");
+ try{
+   await page.evaluate(()=>window.rejectEnable=true);
+   await page.getByRole("button",{name:"Alexa",exact:true}).click();
+   await page.getByLabel("Alexa skill ID",{exact:true}).fill("amzn1.ask.skill.example");
+   await page.getByLabel("Home Assistant voice user").selectOption("voice");
+   await page.getByText("Enable & continue").click();
+   await page.getByText(/Voice access is still off/).waitFor();
+   assert.equal(await page.getByText("Voice settings saved.").count(),0);
+   await page.evaluate(()=>window.statusOffline=true);
+   await page.getByRole("button",{name:"Alexa",exact:true}).click();
+   await page.getByText("Voice status unavailable").waitFor();
+   assert.equal(await page.getByText("Voice off",{exact:true}).count(),0);
+   await page.evaluate(()=>{window.statusOffline=false;window.voice.enabled=true});
+   await page.getByText("Check again").click();
+   await page.getByText(/Waiting for a new Echo/).waitFor();
  }finally{await page.close()}
 });
 

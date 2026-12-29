@@ -115,6 +115,8 @@ Open **ChatGPT Assist → ⋯ → Appearance** and choose **Automatic**, **ChatG
 
 Open **ChatGPT Assist → Settings → Alexa**. Connect your custom skill, choose a dedicated non-administrator voice user and select **Enable & continue**. Open the skill on the Echo. Match its spoken code to the speaker in Alexa Media Player and select **Pair Echo**. If already paired, choose **Test speaker** and check **Recent activity** while asking a question. [Alexa setup and troubleshooting](docs/ALEXA.md#when-alexa-says-there-was-a-problem).
 
+To remove an old connection, select the service in **Settings → Alexa**, then choose **Disconnect Alexa** and confirm. This keeps your chats and assistant sign-in. [Pause voice or unpair one Echo](docs/ALEXA.md#remove-an-alexa-connection).
+
 ## Optional features
 
 Device control, web search, sensor history, administrator logs, configuration administration, direct automation changes and Alexa start **off** on new installations. Existing explicit grants are preserved. Review them after upgrading.

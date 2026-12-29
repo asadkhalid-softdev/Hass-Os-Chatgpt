@@ -289,7 +289,7 @@ export function setup(host, hass, servers, requested, themePicker) {
     head(labels[tab], "Loading service settings…");
     request();
   }
-  async function request(values) {
+  async function request(values, savedVoice) {
     const id = ++version;
     box.inert = true;
     chooser.disabled = true;
@@ -314,10 +314,7 @@ export function setup(host, hass, servers, requested, themePicker) {
       if (step.type === "abort" || step.type === "create_entry") {
         flow = null;
         if (reason === "alexa_saved") {
-          await request();
-          if (!disposed && active === "alexa")
-            info(values.enabled ? "Voice settings saved." : "Voice access disabled.");
-          return;
+          return await request(undefined, values.enabled ? "enabled" : "disabled");
         }
         const saved =
           step.type === "create_entry" ||
@@ -789,13 +786,62 @@ export function setup(host, hass, servers, requested, themePicker) {
           );
           break;
         case "alexa": {
-          const enabled = desc.configured === "yes";
+          const current = () => !disposed && id === version && active === "alexa";
+          const call = (action, attrs = {}) =>
+            hass.callWS({
+              type: "chatgpt_assist/sidebar",
+              operation: "alexa",
+              entry_id: server.entry_id,
+              speaker_action: action,
+              ...attrs,
+            });
+          let initial;
+          try {
+            initial = await call("status");
+            if (typeof initial?.enabled !== "boolean" || !Array.isArray(initial.devices)) throw Error();
+          } catch {
+            if (!current()) return;
+            head("Alexa", "Voice status unavailable");
+            info(
+              "Could not verify the saved Alexa connection. Check your connection. If you just updated, restart Home Assistant Core and refresh this page.",
+              true,
+            );
+            actions("Check again", () => show("alexa"));
+            return;
+          }
+          if (!current()) return;
+          const enabled = initial.enabled;
+          const connected = initial.connected ?? (enabled || !!fields.skill_id.value);
+          let revision = initial.revision;
           head(
             "Alexa",
             enabled
               ? "Manage the Echos that can use " + server.title + "."
               : "Connect an Amazon skill, then pair each Echo that can use this service.",
           );
+          if (savedVoice === "enabled") {
+            if (!enabled) info("Voice access is still off. Check the selected service and try again.", true);
+            else
+              info(
+                initial.devices.some((item) => item.target)
+                  ? "Voice enabled. Your paired Echos are listed below."
+                  : "Voice enabled. Open the skill on your Echo to hear its pairing code.",
+              );
+          } else if (savedVoice === "disabled") {
+            info(
+              enabled
+                ? "Voice access is still on. Try disabling it again."
+                : "Voice access disabled. Pairings are saved.",
+              enabled,
+            );
+          } else if (savedVoice === "disconnected") {
+            info(
+              connected
+                ? "The connection is still present. Refresh and try again."
+                : "Alexa disconnected. You can connect a new skill.",
+              connected,
+            );
+          }
           const doc = "https://github.com/asadkhalid-softdev/Hass-Os-Chatgpt/blob/main/docs/ALEXA.md";
           const header = el("div", "", "row");
           const badge = el("span", enabled ? "Voice enabled" : "Voice off", "voice-badge");
@@ -806,7 +852,7 @@ export function setup(host, hass, servers, requested, themePicker) {
           const speakers = el("div", "", "voice-stack");
           const activity = el("div", "", "voice-stack");
           const warning = (message) => el("div", message, "notice error");
-          if (enabled) {
+          if (connected) {
             live.append(status, speakers, activity);
             box.append(live);
             status.append(el("small", "Checking voice access and speakers…"));
@@ -820,7 +866,7 @@ export function setup(host, hass, servers, requested, themePicker) {
             );
           }
           const config = el("details");
-          config.open = !enabled || !!desc.failure;
+          config.open = !enabled || !!desc.failure || !!initial.issue;
           const form = el("div");
           config.append(el("summary", enabled ? "Skill & voice settings" : "1. Connect your skill"), form);
           box.append(config);
@@ -918,7 +964,7 @@ export function setup(host, hass, servers, requested, themePicker) {
           );
           save.disabled = !!desc.blocked || !voiceUsers.length;
           form.append(save);
-          if (!enabled) {
+          if (!connected) {
             box.append(
               el("h2", "2. Pair your Echo"),
               el(
@@ -928,16 +974,61 @@ export function setup(host, hass, servers, requested, themePicker) {
             );
             break;
           }
-          box.append(button("Disable voice access", () => storeSettings(false), "voice-disable"));
-          const current = () => !disposed && id === version && active === "alexa";
-          const call = (action, attrs = {}) =>
-            hass.callWS({
-              type: "chatgpt_assist/sidebar",
-              operation: "alexa",
-              entry_id: server.entry_id,
-              speaker_action: action,
-              ...attrs,
-            });
+          const controls = el("div", "", "voice-stack");
+          if (enabled) {
+            controls.append(
+              button("Disable voice access", () => storeSettings(false), "voice-disable"),
+              el("small", "Pause Alexa and keep this skill and its Echo pairings."),
+            );
+          }
+          const disconnect = button(
+            "Disconnect Alexa",
+            async () => {
+              if (running || !current()) return;
+              if (
+                !window.confirm(
+                  "Disconnect Alexa from " +
+                    server.title +
+                    "? This removes its saved skill, Amazon account link and all Echo pairings. Your assistant and chat history stay in place.",
+                )
+              )
+                return;
+              running = true;
+              ++sequence;
+              clearTimeout(voiceTimer);
+              box.inert = true;
+              info("Disconnecting Alexa…");
+              try {
+                await call("disconnect", { revision });
+                if (!current()) return;
+                reset();
+                await request(undefined, "disconnected");
+              } catch (error) {
+                if (current()) {
+                  info(
+                    error?.message || "Could not disconnect Alexa. Reopen Alexa settings and try again.",
+                    true,
+                  );
+                  running = false;
+                  box.inert = false;
+                  refresh();
+                }
+              }
+            },
+            "voice-disable",
+          );
+          if (revision) {
+            controls.append(
+              disconnect,
+              el(
+                "small",
+                "Remove this service’s Alexa account link, skill settings and all paired Echos. Your chats and ChatGPT connection stay in place.",
+              ),
+            );
+          } else {
+            controls.append(warning("Restart Home Assistant Core after updating to use Disconnect Alexa."));
+          }
+          box.append(controls);
           let previous,
             running = false,
             sequence = 0;
@@ -959,7 +1050,7 @@ export function setup(host, hass, servers, requested, themePicker) {
             } finally {
               running = false;
               speakers.inert = false;
-              if (current()) refresh();
+              if (current()) refresh(undefined, action !== "test");
             }
           };
           function renderSpeakers(state) {
@@ -994,15 +1085,17 @@ export function setup(host, hass, servers, requested, themePicker) {
               title.append(el("small", (item.available ? "" : "Unavailable · ") + item.target));
               const test = button("Test speaker", () => act("test", item, item.target), "voice-button");
               test.disabled = !!state.issue || !state.notify;
-              row.append(title, test);
+              row.append(title);
+              if (enabled) row.append(test);
               const edit = el("details"),
                 body = el("div");
-              edit.append(el("summary", "Change or unpair"), body);
-              picker(item, body);
+              edit.append(el("summary", enabled ? "Change or unpair" : "Remove pairing"), body);
+              if (enabled) picker(item, body);
               body.append(button("Unpair Echo", () => act("unpair", item, item.target), "voice-disable"));
               card.append(row, edit);
               speakers.append(card);
             }
+            if (!enabled) return;
             const discover = el("details"),
               content = el("div");
             discover.open = !paired.length || !!pending.length;
@@ -1026,21 +1119,23 @@ export function setup(host, hass, servers, requested, themePicker) {
             }
             speakers.append(discover);
           }
-          async function refresh() {
+          async function refresh(snapshot, ownChange = false) {
             if (!current() || running) return;
             clearTimeout(voiceTimer);
             const seq = ++sequence;
             try {
-              if (document.hidden) return;
-              const state = await call("status");
+              if (!snapshot && document.hidden) return;
+              const state = snapshot || (await call("status"));
               if (!current() || seq !== sequence) return;
               status.replaceChildren();
-              if (!state.enabled) {
-                status.append(warning("Voice access changed. Reopen Alexa settings."));
-                speakers.replaceChildren();
-                previous = undefined;
-                return;
+              if (
+                state.enabled !== enabled ||
+                (state.connected !== undefined && state.connected !== connected) ||
+                (revision && state.revision !== revision && !ownChange)
+              ) {
+                return show("alexa");
               }
+              revision = state.revision;
               const issue =
                 state.issue ||
                 (!state.targets.length
@@ -1048,13 +1143,18 @@ export function setup(host, hass, servers, requested, themePicker) {
                   : !state.notify
                     ? "The notification service is missing. Check Alexa Media Player sign-in."
                     : "");
-              badge.textContent = issue || desc.blocked ? "Needs attention" : "Voice enabled";
-              if (issue && !desc.blocked) status.append(warning(issue));
+              badge.textContent = !enabled
+                ? "Voice off"
+                : issue || desc.blocked
+                  ? "Needs attention"
+                  : "Voice enabled";
+              if (enabled && issue && !desc.blocked) status.append(warning(issue));
               const key = JSON.stringify([state.devices, state.targets, state.notify, state.issue]);
               if (key !== previous) {
                 renderSpeakers(state);
                 previous = key;
               }
+              if (!enabled) return;
               activity.replaceChildren(el("h2", "Recent activity"));
               if (!state.activity.length)
                 activity.append(
@@ -1077,7 +1177,7 @@ export function setup(host, hass, servers, requested, themePicker) {
               if (current() && seq === sequence) voiceTimer = setTimeout(refresh, 4500);
             }
           }
-          refresh();
+          refresh(initial);
           break;
         }
         case "review":

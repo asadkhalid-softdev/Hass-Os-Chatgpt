@@ -470,7 +470,8 @@ class SidebarChat:
         vol.Required("operation"): vol.In(
             ["agents", "history", "send", "clear", "memory", "download", "alexa"]
         ),
-        vol.Optional("speaker_action"): vol.In(["status", "pair", "unpair", "test"]),
+        vol.Optional("speaker_action"): vol.In(["status", "pair", "unpair", "test", "disconnect"]),
+        vol.Optional("revision"): str,
         vol.Optional("speaker"): str,
         vol.Optional("target"): str,
         vol.Optional("attachments"): [{vol.Required("name"): str, vol.Required("data"): str}],
@@ -515,6 +516,7 @@ async def websocket_sidebar(hass, connection, msg):
                 msg.get("speaker_action", "status"),
                 msg.get("speaker"),
                 msg.get("target"),
+                revision=msg.get("revision"),
             )
         elif operation == "history":
             result = await backend.history(user_id, msg.get("entry_id"))
@@ -592,7 +594,7 @@ async def async_setup_panel(hass: HomeAssistant, entry):
                 webcomponent_name="chatgpt-assist-panel",
                 sidebar_title="ChatGPT Assist",
                 sidebar_icon="mdi:chat-outline",
-                module_url=ASSET_URL + "?v=0.15.1",
+                module_url=ASSET_URL + "?v=0.15.2",
                 require_admin=False,
             )
 
