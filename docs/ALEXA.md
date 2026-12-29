@@ -48,22 +48,12 @@ question; it will use the shared conversation history.
 1. Update the integration and restart Home Assistant.
 2. Ensure Alexa Media Player is installed, authenticated, and provides the
    `notify.alexa_media` service. Test its TTS action on the intended Echo.
-3. Open **Settings → Devices & services → ChatGPT Assist → Configure → Alexa voice bridge**.
-4. Enable the bridge. Copy your own Skill ID from the Alexa Developer Console
-   (format: `amzn1.ask.skill.YOUR-SKILL-ID`). This is an identifier, not a secret key;
-   new installations leave it blank until you enter it. Choose a dedicated active HA user without administrator rights and save.
-   Anyone near a paired Echo can use that user's permissions and shared sidebar history.
-   Administrator accounts are blocked. Configuration administration must be off for this
-   assistant because it restricts access to administrators.
-5. Open the skill on one physical Echo. It speaks a six-digit pairing code.
-6. Reopen Alexa settings. Select the exact code spoken by that Echo and its corresponding
-   Alexa Media Player name, then save. New Echos appear first, with the most recently heard first.
-   Paired devices show their existing names. You can select an
-   already paired device again to correct its target.
-   The developer simulator is a different device; do not map it to a physical Echo unless
-   you deliberately want simulator requests spoken there.
-7. Disable the bridge to revoke voice access. Changing the skill ID clears account/device
-   bindings. Removing the integration entry removes its stored bridge configuration.
+3. Open **ChatGPT Assist → Settings**, choose the service that should answer and select **Alexa**. For a service with existing pairings, first try **Test speaker**. A fixed test sentence should play on that Echo. No model request or chat entry is created.
+4. For a new connection, open [Alexa Developer Console](https://developer.amazon.com/alexa/console/ask) and follow [the skill instructions](#alexa-developer-console) below. Copy the HTTPS endpoint shown in Settings. If only the path appears, prepend the public HTTPS address of your Home Assistant instance. The endpoint must be reachable by Amazon.
+5. On the console's skills list, copy your custom skill ID. It starts with `amzn1.ask.skill.`. Paste it into ChatGPT Assist, choose a dedicated non-administrator voice user and select **Enable & continue**. Leave configuration access off for this service. Anyone near a paired Echo can use the selected user's permissions and shared history.
+6. On one physical Echo, say “Alexa, open” followed by your invocation name. The speaker reads a six-digit code. Match it to the code that appears automatically in the panel. Select that Echo's Alexa Media Player entity and choose **Pair Echo**. The developer simulator is a separate device.
+7. Select **Test speaker**, then ask a harmless question through the skill. Check **Recent activity** to see how far the request got. Repeat for other Echos.
+8. To correct a mapping, expand **Change or unpair** and choose another speaker. **Unpair Echo** removes that device's access. **Disable voice access** stops all voice requests for this service while keeping its pairings. Changing the skill ID clears pairings. Removing a service removes its bridge configuration.
 
 These settings are stored separately from normal model/chat options; saving them does
 not reset the stable sidebar configuration or reload the conversation agent.
@@ -147,6 +137,21 @@ budget on the target devices/region and lower it if necessary.
 - [Amazon skill speech limits](https://developer.amazon.com/en-US/docs/alexa/custom-skills/guidelines-ux-amazon-polly-skills.html)
 - [Alexa Media Player notification implementation](https://github.com/alandtse/alexa_media_player/blob/dev/custom_components/alexa_media/notify.py)
 - [AlexaPy documentation and unofficial API caveat](https://alexapy.readthedocs.io/en/stable/index.html)
+
+## When Alexa says there was a problem
+
+Leave **ChatGPT Assist → Settings → Alexa** open while you try a harmless question. Say “Alexa, open” followed by your skill's invocation name. After the prompt, ask “What is two plus two?” The skill should say “Let me check.” The final answer arrives separately through Alexa Media Player.
+
+| What you see in Recent activity | What to check |
+| --- | --- |
+| Nothing new | Check the selected service, skill ID, HTTPS endpoint, development mode and Amazon account. Unsigned or unauthorized requests do not appear. |
+| Skill opened, then nothing | Check the Alexa Developer Console test request for `QuestionIntent` and the `question` slot. Import the entire interaction model for the correct language, keep your invocation name and rebuild. |
+| Alexa rejected the response or timed out | Check the interaction model, external HTTPS access and proxy delays. Look for an error in the skill's test console. |
+| Voice access blocked | Check that the selected user is active and is not an administrator. A service with configuration access enabled is restricted to administrators. Use a separate service if you need both. |
+| Question accepted, then assistant error | Open the voice user's sidebar history for the provider error. Check model availability and the provider connection. |
+| Reply sent but nothing played | Use **Test speaker**. Check the pairing, Alexa Media Player sign-in, volume and Do Not Disturb. Notification submission does not confirm playback. |
+
+Recent activity shows up to six timestamped events in memory per service. It clears when the service unloads. It excludes questions, replies, skill IDs, Amazon identifiers and raw Amazon errors. If sharing diagnostics, send only the relevant status text.
 
 ## Security and failure handling
 

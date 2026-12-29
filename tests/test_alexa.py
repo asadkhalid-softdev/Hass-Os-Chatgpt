@@ -587,3 +587,135 @@ async def test_alexa_rejects_admin_actor(bridge):
     manager = bridge[0]
     with pytest.raises(PanelError, match="Administrators"):
         await manager.configure("account", {**manager.settings["account"], "user_id": "admin"})
+
+
+@pytest.mark.parametrize("reason", ["disabled", "restricted", "admin", "agent"])
+async def test_paired_access_error_has_spoken_result_not_http_failure(bridge, signing_chain, reason):
+    import time
+
+    manager, hass, _, entry, users, calls, notifications, _ = bridge
+    key, leaf, _ = signing_chain
+    url = "https://s3.amazonaws.com/echo.api/test.pem"
+    manager.certificates[url] = (time.monotonic(), leaf)
+    app = web.Application()
+    app.router.add_post(alexa.URL, alexa.AlexaView(manager).post)
+
+    async def signed(client, payload):
+        raw = json.dumps(payload).encode()
+        signature = base64.b64encode(key.sign(raw, padding.PKCS1v15(), hashes.SHA256())).decode()
+        headers = {"SignatureCertChainUrl": url, "Signature-256": signature}
+        result = await client.post(alexa.URL, data=raw, headers=headers)
+        assert result.status == 200
+        return result
+
+    async with TestClient(TestServer(app)) as client:
+        launch = await signed(client, envelope(kind="LaunchRequest"))
+        assert not (await launch.json())["response"]["shouldEndSession"]
+        if reason == "disabled":
+            users["one"].is_active = False
+        elif reason == "restricted":
+            entry.options["administration"] = True
+        elif reason == "admin":
+            users["one"].is_admin = True
+        else:
+            hass.data[alexa.PANEL_KEY].entries.clear()
+        denied = await signed(client, envelope())
+        assert "blocked" in (await denied.json())["response"]["outputSpeech"]["text"]
+        status = await manager.speaker_action("account", "status")
+        assert status["issue"] and status["activity"][0]["message"] == status["issue"]
+        assert not manager.tasks and not manager.seen and not calls and not notifications
+        ended = envelope(kind="SessionEndedRequest")
+        ended["request"].update(
+            reason="ERROR", error={"type": "ENDPOINT_TIMEOUT", "message": "must stay private"}
+        )
+        result = await signed(client, ended)
+        assert await result.read() == b""
+        activity = manager.activity["account"]
+        assert "timed out" in activity[0]["message"]
+        for private in ["must stay private", "bedroom temperature", "echo-one", "amazon-user", TEST_SKILL_ID]:
+            assert private not in str(activity)
+
+
+async def test_pair_test_change_and_revoke_with_no_generation(bridge):
+    manager, hass, backend, _, _, calls, notifications, target = bridge
+    state = await manager.speaker_action("account", "status")
+    speaker = state["devices"][0]
+    assert state["notify"] and not state["issue"] and speaker["available"]
+    key = speaker["value"]
+    assert speaker["target"] == target
+    assert "echo-one" not in str(state) and "amazon-user" not in str(state)
+    await manager.speaker_action("account", "test", key, target)
+    assert len(notifications) == 1 and notifications[0]["target"] == [target]
+    assert not calls and not backend.records
+    other = er.async_get(hass).async_get_or_create("media_player", "alexa_media", "second")
+    with pytest.raises(PanelError):
+        await manager.speaker_action("account", "test", key, other.entity_id)
+    with pytest.raises(PanelError):
+        await manager.speaker_action("account", "pair", key, "media_player.random")
+    await manager.speaker_action("account", "pair", key, other.entity_id)
+    assert manager.settings["account"]["devices"]["echo-one"] == other.entity_id
+    await manager.speaker_action("account", "unpair", key, other.entity_id)
+    assert not manager.settings["account"]["devices"]
+    assert not (await manager.speaker_action("account", "status"))["devices"]
+    output = await manager.accept(envelope())
+    assert "pairing code" in output["response"]["outputSpeech"]["text"]
+    assert not calls and not manager.tasks and len(notifications) == 1
+    item = (await manager.speaker_action("account", "status"))["devices"][0]
+    assert len(item["code"]) == 6 and not item["target"]
+    await manager.speaker_action("account", "pair", item["value"], target)
+    assert manager.settings["account"]["devices"]["echo-one"] == target
+
+
+async def test_speaker_controls_restricted_to_active_admin(bridge):
+    from custom_components.chatgpt_assist import panel
+
+    manager, hass, _, _, users, _, notifications, target = bridge
+    hass.data[alexa.KEY] = manager
+    for who in ("one", "admin"):
+        conn = SimpleNamespace(user=users[who], send_result=Mock(), send_error=Mock())
+        msg = {
+            "id": 1,
+            "type": "chatgpt_assist/sidebar",
+            "operation": "alexa",
+            "entry_id": "account",
+            "speaker_action": "test",
+            "speaker": next(iter(manager.pending)),
+            "target": target,
+        }
+        panel.websocket_sidebar(hass, conn, msg)
+        await hass.async_block_till_done()
+        if who == "one":
+            conn.send_error.assert_called_once()
+            assert not notifications
+        else:
+            conn.send_result.assert_called_once()
+            assert len(notifications) == 1
+
+
+@pytest.mark.parametrize("stage", ["voice_issue", "save"])
+async def test_paired_intake_timeout_gives_speech_without_running_actions(bridge, monkeypatch, stage):
+    manager, _, _, _, _, calls, notifications, _ = bridge
+    monkeypatch.setattr(manager, stage, AsyncMock(side_effect=TimeoutError("private")))
+    reply = await manager.accept(envelope())
+    assert "couldn't" in reply["response"]["outputSpeech"]["text"]
+    assert not calls and not notifications and not manager.tasks and not manager.seen
+    assert "private" not in str(manager.activity)
+
+
+async def test_model_failure_distinct_from_speaker_failure(bridge, monkeypatch):
+    manager, _, backend, _, _, _, notifications, _ = bridge
+    monkeypatch.setattr(backend, "send_external", AsyncMock(return_value="Sorry."))
+    monkeypatch.setattr(backend, "external_delivery", AsyncMock(return_value="error"))
+    await manager.accept(envelope())
+    await finish(manager)
+    assert notifications and "Assistant error" in manager.activity["account"][0]["message"]
+
+
+async def test_alexa_partial_pairing_cannot_clear_existing(bridge):
+    manager, _, _, _, _, _, _, target = bridge
+    before = copy.deepcopy(manager.settings["account"])
+    with pytest.raises(PanelError, match="both"):
+        await manager.configure("account", before, next(iter(manager.pending)))
+    with pytest.raises(PanelError, match="both"):
+        await manager.configure("account", before, None, target)
+    assert manager.settings["account"] == before

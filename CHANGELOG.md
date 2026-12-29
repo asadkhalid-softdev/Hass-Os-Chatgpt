@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.15.0
+
+- Connect Alexa with guided setup, automatic pairing-code discovery and individual Echo controls. Existing pairings stay in place.
+- Use **Test speaker** to check Alexa Media Player without asking the model. **Recent activity** shows verified skill, access, assistant and speaker events without recording question text in the activity view.
+- Give a spoken explanation when Home Assistant blocks a paired question or cannot save it in time. Handle Alexa session-end errors and structured question slots.
+- Update the integration, restart Home Assistant Core and refresh the browser. No Device Login app update is required. [Alexa troubleshooting](https://github.com/asadkhalid-softdev/Hass-Os-Chatgpt/blob/main/docs/ALEXA.md#when-alexa-says-there-was-a-problem).
+
 ## 0.14.2
 
 - Choose **Reasoning effort** during setup and under **Model & access** for ChatGPT device login, ChatGPT desktop sign-in and OpenRouter. **Ultra** is available only on models that explicitly report it.

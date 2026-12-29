@@ -13,6 +13,7 @@ import secrets
 import time
 
 import aiohttp
+from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import Context
 from homeassistant.helpers import entity_registry as er
@@ -108,6 +109,7 @@ class AlexaBridge:
         self.seen = {}
         self.tasks = {}
         self.certificates = {}
+        self.activity = {}
         self.lock = asyncio.Lock()
         self.verify_lock = asyncio.Semaphore(2)
         self.store = Store(hass, 1, f"{DOMAIN}.alexa", private=True)
@@ -129,9 +131,135 @@ class AlexaBridge:
             )
         )
 
+    def note(self, entry_id, message):
+        """Keep only fixed status messages in RAM, never the request or provider text."""
+        events = self.activity.setdefault(entry_id, [])
+        events.insert(0, {"at": int(time.time()), "message": message})
+        del events[6:]
+
+    async def voice_issue(self, entry_id, settings):
+        if self.entries[entry_id].options.get("administration"):
+            return "Configuration access is on. Use a separate service or turn it off in Model & access."
+        backend = self.hass.data.get(PANEL_KEY)
+        if backend is None:
+            return "The assistant is still loading. Try again shortly."
+        try:
+            await backend.authorize(settings.get("user_id"), entry_id, voice=True)
+        except PanelError as err:
+            return str(err)
+        return ""
+
+    def targets(self):
+        return sorted(
+            [
+                {"value": item.entity_id, "label": item.name or item.original_name or item.entity_id}
+                for item in er.async_get(self.hass).entities.values()
+                if item.platform == "alexa_media" and item.domain == "media_player" and not item.disabled_by
+            ],
+            key=lambda item: item["label"].casefold(),
+        )
+
+    async def speaker_action(self, entry_id, action, key=None, target=None):
+        """Authenticated admin controls. Resolve a speaker only from signed discoveries."""
+        if entry_id not in self.entries:
+            raise PanelError("This service is unavailable.")
+        settings = self.settings.get(entry_id, {})
+        enabled = settings.get("enabled", False)
+        notify = self.hass.services.has_service("notify", "alexa_media")
+        issue = await self.voice_issue(entry_id, settings) if enabled else ""
+        if action != "status":
+            item = self.pending.get(key)
+            if (
+                not enabled
+                or not item
+                or item["skill_id"] != settings["skill_id"]
+                or (settings.get("account_id") and settings["account_id"] != item["account_id"])
+                or settings is not self.settings.get(entry_id)
+            ):
+                raise PanelError("Reopen Alexa settings and choose a discovered Echo.")
+            paired = settings["devices"].get(item["device_id"])
+            if action == "pair":
+                if issue:
+                    raise PanelError(issue)
+                if not paired and not item.get("pairing_code"):
+                    raise PanelError("Open the skill again to obtain a pairing code.")
+                await self.configure(entry_id, settings, key, target, expected=settings)
+            elif not paired or target != paired:
+                raise PanelError("The speaker mapping changed. Refresh Alexa settings.")
+            elif action == "unpair":
+                async with self.lock:
+                    if settings is not self.settings.get(entry_id):
+                        raise PanelError("Refresh Alexa settings before removing this speaker.")
+                    changed = copy.deepcopy(settings)
+                    del changed["devices"][item["device_id"]]
+                    self.settings[entry_id] = changed
+                    self.pending.pop(key, None)
+                    await self.save()
+            elif action == "test":
+                if issue or not notify or not self.target_valid(paired):
+                    raise PanelError(issue or "Check Alexa Media Player and the paired speaker.")
+                try:
+                    async with asyncio.timeout(12):
+                        await self.speak(
+                            paired,
+                            "ChatGPT Assist speaker test. This Echo is connected.",
+                            settings["user_id"],
+                        )
+                except Exception:
+                    raise PanelError(
+                        "Speaker test failed. Check Alexa Media Player sign-in and the speaker."
+                    ) from None
+                return {
+                    "message": "Test sent. If you heard nothing, check the selected speaker, volume and Do Not Disturb."
+                }
+            else:
+                raise PanelError("Unknown speaker action.")
+            return {"message": "Echo paired." if action == "pair" else "Echo unpaired."}
+
+        devices = []
+        for option in self.pairing_choices(entry_id):
+            item = self.pending[option["value"]]
+            mapped = settings.get("devices", {}).get(item["device_id"])
+            if mapped or item.get("pairing_code"):
+                state = self.hass.states.get(mapped) if mapped else None
+                devices.append(
+                    {
+                        **option,
+                        "target": mapped,
+                        "code": "" if mapped else item["pairing_code"],
+                        "available": bool(
+                            mapped and self.target_valid(mapped) and state and state.state != "unavailable"
+                        ),
+                    }
+                )
+        return {
+            "enabled": enabled,
+            "issue": issue,
+            "notify": notify,
+            "devices": devices,
+            "targets": self.targets(),
+            "activity": self.activity.get(entry_id, []),
+        }
+
+    async def speak(self, target, message, user_id):
+        await self.hass.services.async_call(
+            "notify",
+            "alexa_media",
+            {"target": [target], "message": message, "data": {"type": "tts"}},
+            blocking=True,
+            context=Context(user_id=user_id),
+        )
+
     def target_valid(self, target):
+        if not isinstance(target, str) or not target:
+            return False
         entity = er.async_get(self.hass).async_get(target)
-        return bool(entity and entity.platform == "alexa_media" and target.startswith("media_player."))
+        return bool(
+            entity
+            and not entity.disabled_by
+            and entity.platform == "alexa_media"
+            and target.startswith("media_player.")
+        )
 
     def pairing_choices(self, entry_id):
         """Identify speakers by a code they say aloud, or their already paired HA name."""
@@ -158,11 +286,17 @@ class AlexaBridge:
         choices.sort()
         return [{"value": key, "label": label} for _, _, key, label in choices]
 
-    async def configure(self, entry_id, values, device=None, target=None):
-        """Called only by HA's authenticated administrator options flow."""
+    async def configure(self, entry_id, values, device=None, target=None, *, expected=None):
+        """Save from authenticated administrator controls only."""
         if not isinstance(values.get("limit"), int) or not 200 <= values["limit"] <= 1000:
             raise PanelError("The spoken budget must be between 200 and 1,000 characters.")
+        if bool(device) != bool(target):
+            raise PanelError("Choose both the Echo and its speaker, or leave both unchanged.")
         if values.get("enabled"):
+            if self.entries[entry_id].options.get("administration"):
+                raise PanelError(
+                    "Configuration access blocks Alexa. Use a separate service or turn it off in Model & access."
+                )
             user = await self.hass.auth.async_get_user(values.get("user_id"))
             if not user or not user.is_active or user.system_generated or user.is_admin:
                 raise PanelError(
@@ -170,12 +304,14 @@ class AlexaBridge:
                 )
             if not re.fullmatch(r"amzn1\.ask\.skill\.[a-zA-Z0-9-]+", values.get("skill_id", "")):
                 raise PanelError("Enter the Alexa custom skill ID.")
-            if any(
+        async with self.lock:
+            if expected is not None and expected is not self.settings.get(entry_id):
+                raise PanelError("Alexa settings changed. Refresh before pairing.")
+            if values.get("enabled") and any(
                 k != entry_id and v.get("skill_id") == values["skill_id"] and v.get("enabled")
                 for k, v in self.settings.items()
             ):
                 raise PanelError("This skill is already assigned to another assistant.")
-        async with self.lock:
             existing = self.settings.get(entry_id, {})
             values = dict(values)
             # A different skill cannot inherit an old account/device binding.
@@ -191,6 +327,8 @@ class AlexaBridge:
                 values["account_id"] = pending["account_id"]
                 values["devices"][pending["device_id"]] = target
             self.settings[entry_id] = values
+            if not same_skill:
+                self.activity.pop(entry_id, None)
             await self.save()
 
     async def verify(self, headers, body, envelope):
@@ -247,7 +385,19 @@ class AlexaBridge:
             entry_id, settings = matches[0]
             if settings.get("account_id") and account != settings["account_id"]:
                 raise AlexaSecurityError("Account not authorized.")
+            kind = request.get("type")
             target = settings.get("devices", {}).get(device)
+            if kind == "SessionEndedRequest":
+                if target and request.get("reason") == "ERROR":
+                    error = (request.get("error") or {}).get("type")
+                    reason = {
+                        "INVALID_RESPONSE": "Alexa rejected the response. Check the skill model and rebuild it.",
+                        "ENDPOINT_TIMEOUT": "Alexa timed out. Check external HTTPS access and proxy latency.",
+                        "DEVICE_COMMUNICATION_ERROR": "Alexa reported a speaker connection error.",
+                        "INTERNAL_SERVICE_ERROR": "Alexa reported an internal service error.",
+                    }.get(error, "Alexa ended the session with an error. Check the developer console.")
+                    self.note(entry_id, reason)
+                return None
             if not target:
                 key = hashlib.sha256(f"{skill}:{account}:{device}".encode()).hexdigest()
                 if key not in self.pending and len(self.pending) >= 32:
@@ -262,15 +412,14 @@ class AlexaBridge:
                     discovered["pairing_code"] = code
                 discovered["last_seen"] = time.time()
                 await self.save()
+                self.note(entry_id, "New Echo heard. Match its spoken code below.")
                 spoken_code = " ".join(discovered["pairing_code"])
                 return skill_response(
                     f"Your pairing code is {spoken_code}. "
                     "Select this code in ChatGPT Assist's Alexa settings and choose this speaker's name."
                 )
-            kind = request.get("type")
-            if kind == "SessionEndedRequest":
-                return skill_response()
             if kind == "LaunchRequest":
+                self.note(entry_id, "Skill opened. Waiting for the question.")
                 return ask_question()
             intent = request.get("intent", {})
             name = intent.get("name")
@@ -279,13 +428,19 @@ class AlexaBridge:
             if name in ("AMAZON.StopIntent", "AMAZON.CancelIntent"):
                 return skill_response("Goodbye.")
             if name != "QuestionIntent":
+                self.note(
+                    entry_id,
+                    "Question intent not recognized. Check the skill language and interaction model.",
+                )
                 return ask_question(
                     "I didn't catch your question. Please say it again."
                     if name == "AMAZON.FallbackIntent"
                     else "You can ask about your home, devices, or history. What would you like to know?"
                 )
-            text = intent.get("slots", {}).get("question", {}).get("value", "")
+            slot = (intent.get("slots") or {}).get("question") or {}
+            text = slot.get("value") or (slot.get("slotValue") or {}).get("value", "")
             if not isinstance(text, str) or not text.strip():
+                self.note(entry_id, "No question received. Check the question slot in the skill model.")
                 return ask_question("What's your question?")
             if len(text) > 4000:
                 return ask_question("Please ask a shorter question.")
@@ -295,13 +450,36 @@ class AlexaBridge:
             if len(self.tasks) >= 4 or any(job[0] == device for job in self.tasks.values()):
                 return skill_response("A reply is already being prepared. Please try again shortly.")
             if not self.target_valid(target) or not self.hass.services.has_service("notify", "alexa_media"):
-                return skill_response("The Echo notification service is unavailable. Check Home Assistant.")
-            await self.hass.data[PANEL_KEY].authorize(settings["user_id"], entry_id, voice=True)
+                self.note(entry_id, "Speaker unavailable. Check the pairing and Alexa Media Player sign-in.")
+                return skill_response(
+                    "I can't reach the speaker. Check Alexa Media Player in Home Assistant."
+                )
+            # Leave time in Alexa's response window for the return trip, even
+            # when user lookup or durable storage is unexpectedly slow.
+            try:
+                async with asyncio.timeout(1):
+                    issue = await self.voice_issue(entry_id, settings)
+            except Exception:
+                self.note(
+                    entry_id, "Voice access check failed. Check the user and Home Assistant availability."
+                )
+                return skill_response("I couldn't check voice access. Try again shortly.")
+            if issue:
+                self.note(entry_id, issue)
+                return skill_response(
+                    "Voice access is blocked. Open Alexa settings in ChatGPT Assist to see why."
+                )
             self.seen = {key: value for key, value in self.seen.items() if time.time() - value < 86400}
             if len(self.seen) >= 1024:
                 return skill_response("The daily request limit has been reached.")
             self.seen[dedup] = time.time()
-            await self.save()  # Deduplicate across reload/restart; never rerun interrupted actions.
+            try:
+                async with asyncio.timeout(1.5):
+                    await self.save()  # Never run actions before durable deduplication.
+            except Exception:
+                self.seen.pop(dedup, None)
+                self.note(entry_id, "Could not save the request. Check Home Assistant storage.")
+                return skill_response("I couldn't save your question. Check Home Assistant storage.")
             snapshot = copy.deepcopy(settings)
             task = self.hass.async_create_background_task(
                 self.run(
@@ -311,9 +489,11 @@ class AlexaBridge:
             )
             self.tasks[dedup] = (device, task, entry_id)
             task.add_done_callback(lambda _task: self.tasks.pop(dedup, None))
+            self.note(entry_id, "Question accepted. Preparing a reply.")
             return skill_response("Let me check.")
 
     async def run(self, entry_id, device, target, text, request_id, language, snapshot):
+        stage = "Assistant request failed. Check the voice user’s chat history."
         try:
             backend = self.hass.data[PANEL_KEY]
             # Prevent a very fast answer from talking over the skill's acknowledgement.
@@ -344,36 +524,46 @@ class AlexaBridge:
                 return
             await asyncio.sleep(max(0, 2.5 - (time.monotonic() - started)))
             await backend.authorize(snapshot["user_id"], entry_id, voice=True)
-            if not valid() or not self.target_valid(target):
+            if not valid():
                 return
+            stage = "Reply delivery failed. Check Alexa Media Player and test the speaker."
+            if not self.target_valid(target):
+                raise PanelError("Speaker unavailable.")
             spoken = spoken_text(answer, snapshot.get("limit", DEFAULT_LIMIT))
             # Count the escaped payload as well as the spoken text conservatively.
             while len(html.escape(spoken, quote=False)) > snapshot.get("limit", DEFAULT_LIMIT):
                 spoken = spoken[:-1]
             # Escape XML even after stripping tags; never execute model-authored SSML.
-            await self.hass.services.async_call(
-                "notify",
-                "alexa_media",
-                {
-                    "target": [target],
-                    "message": html.escape(spoken, quote=False),
-                    "data": {"type": "tts"},
-                },
-                blocking=True,
-                context=Context(user_id=snapshot["user_id"]),
+            await self.speak(target, html.escape(spoken, quote=False), snapshot["user_id"])
+            try:
+                status = await backend.external_delivery(
+                    snapshot["user_id"], entry_id, request_id, "submitted"
+                )
+            except Exception:
+                self.note(entry_id, "Reply sent but history could not be updated.")
+                return
+            self.note(
+                entry_id,
+                "Assistant error sent to the speaker. Check the voice user’s chat history."
+                if status == "error"
+                else "Reply sent to Alexa Media Player. Playback is not confirmed.",
             )
-            await backend.external_delivery(snapshot["user_id"], entry_id, request_id, "submitted")
         except asyncio.CancelledError:
             raise
         except Exception:
             # No automatic retries: earlier device actions/announcements may have succeeded.
+            self.note(entry_id, stage)
             _LOGGER.warning("Alexa question or Echo delivery failed; inspect ChatGPT Assist history.")
-            await self.hass.data[PANEL_KEY].external_delivery(
-                snapshot["user_id"], entry_id, request_id, "failed"
-            )
+            try:
+                await self.hass.data[PANEL_KEY].external_delivery(
+                    snapshot["user_id"], entry_id, request_id, "failed"
+                )
+            except Exception:
+                _LOGGER.warning("Unable to record Alexa delivery status.")
 
     async def unload(self, entry_id):
         self.entries.pop(entry_id, None)
+        self.activity.pop(entry_id, None)
         tasks = [job[1] for job in list(self.tasks.values()) if job[2] == entry_id]
         for task in tasks:
             task.cancel()
@@ -416,7 +606,10 @@ class AlexaView(HomeAssistantView):
                 if not isinstance(envelope, dict):
                     raise ValueError
                 await self.bridge.verify(request.headers, bytes(body), envelope)
-                return self.json(await self.bridge.accept(envelope))
+                result = await self.bridge.accept(envelope)
+                if result is None:
+                    return web.Response(status=200)
+                return self.json(result)
         except (AlexaSecurityError, ValueError, KeyError, TypeError, AttributeError):
             return self.json_message("Invalid Alexa request", status_code=400)
         except (TimeoutError, aiohttp.ClientError, PanelError):

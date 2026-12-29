@@ -455,16 +455,24 @@ class SidebarChat:
         """Update delivery metadata without adding messages or modifying inference context."""
         key = hashlib.sha256(f"{user_id}:{entry_id}".encode()).hexdigest()
         async with self.locks.setdefault(key, asyncio.Lock()):
+            reply_status = None
             for item in self.records.get(key, {}).get("messages", []):
                 if item.get("request_id") == request_id and item.get("role") == "assistant":
                     item["delivery"] = status
+                    reply_status = item.get("status")
             await self.save()
+            return reply_status
 
 
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/sidebar",
-        vol.Required("operation"): vol.In(["agents", "history", "send", "clear", "memory", "download"]),
+        vol.Required("operation"): vol.In(
+            ["agents", "history", "send", "clear", "memory", "download", "alexa"]
+        ),
+        vol.Optional("speaker_action"): vol.In(["status", "pair", "unpair", "test"]),
+        vol.Optional("speaker"): str,
+        vol.Optional("target"): str,
         vol.Optional("attachments"): [{vol.Required("name"): str, vol.Required("data"): str}],
         vol.Optional("file_id"): str,
         vol.Optional("action"): vol.In(["settings", "list", "save", "update", "delete"]),
@@ -495,6 +503,19 @@ async def websocket_sidebar(hass, connection, msg):
                     }
                     for item in backend.entries.values()
                 ]
+        elif operation == "alexa":
+            from .alexa import KEY
+
+            if not connection.user.is_admin or not connection.user.is_active:
+                raise PanelError("Administrator access required.")
+            if not (bridge := hass.data.get(KEY)):
+                raise PanelError("Alexa is loading. Try again shortly.")
+            result = await bridge.speaker_action(
+                msg.get("entry_id"),
+                msg.get("speaker_action", "status"),
+                msg.get("speaker"),
+                msg.get("target"),
+            )
         elif operation == "history":
             result = await backend.history(user_id, msg.get("entry_id"))
         elif operation == "download":
@@ -571,7 +592,7 @@ async def async_setup_panel(hass: HomeAssistant, entry):
                 webcomponent_name="chatgpt-assist-panel",
                 sidebar_title="ChatGPT Assist",
                 sidebar_icon="mdi:chat-outline",
-                module_url=ASSET_URL + "?v=0.14.2",
+                module_url=ASSET_URL + "?v=0.15.0",
                 require_admin=False,
             )
 

@@ -121,7 +121,7 @@
       },
       "alexa": {
         "title": "Alexa voice bridge",
-        "description": "Endpoint: your external HTTPS URL + {endpoint}. Enable and save, then open your skill on the Echo you want to pair. It will speak a six-digit pairing code. Reopen these settings, select that same code, and choose the speaker’s Alexa Media Player name. New devices appear first, most recently heard first. Already paired devices show their names. Old discoveries without a code must open the skill again. Codes identify speakers; they do not grant access. Only signed requests from your configured skill and paired account/devices can generate replies. Choose a dedicated non-administrator account. Anyone near a paired Echo can use its permissions and shared sidebar history. Paired devices: {paired}. Selecting an already paired device changes its target. Disable the bridge to revoke voice access. {failure}",
+        "description": "For guided setup and speaker tests, open ChatGPT Assist → Settings → Alexa. Set the skill endpoint to your external HTTPS URL plus {endpoint}. Choose a dedicated non-administrator account and save. Anyone near a paired Echo can use its permissions and shared history. Open the skill on an Echo and match its code with its speaker. Leave both pairing fields blank to keep existing pairings. Paired devices: {paired}. {failure}",
         "data": {
           "enabled": "Enable Alexa endpoint",
           "skill_id": "Alexa skill ID",

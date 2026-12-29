@@ -330,11 +330,11 @@ test("mobile attachment validation, removal, send and authenticated download",as
     assert.equal(await button("Remove reminders.txt").count(),0);
   } finally {await page.close();}
 });
-async function settingsPage(width,provider="pending",admin=true) {
+async function settingsPage(width,provider="pending",admin=true,voiceEnabled=false) {
   const page=await browser.newPage({viewport:{width,height:840}});
   await page.goto(origin+"/chatgpt-assist/settings?entry=demo");
   await page.waitForFunction(()=>customElements.get("chatgpt-assist-panel"));
-  await page.evaluate(({provider,admin})=>{
+  await page.evaluate(({provider,admin,voiceEnabled})=>{
     const panel=document.createElement("chatgpt-assist-panel");
     document.body.append(panel);
     const server={entry_id:"demo",title:"Household assistant",provider};
@@ -343,11 +343,36 @@ async function settingsPage(width,provider="pending",admin=true) {
     const levels={efforts:JSON.stringify({"example/vision":["default","low","high","ultra"],simple:["default"],fast:["default","low"]})};
     const toggle=name=>({name,default:name==="control"});
     let stage="";
-    panel.hass={user:{id:"example",is_admin:admin},connection:{},callWS:async()=>({agents:[],servers:[server]}),
+    const skillId="amzn1.ask.skill.example";
+    const voice = window.voice={enabled:voiceEnabled,notify:true,issue:"",devices:[],
+      targets:[{value:"media_player.study",label:"Study Echo"}],activity:[]};
+    panel.hass={user:{id:"example",is_admin:admin},connection:{},callWS:async(msg)=>{
+      if(msg.operation!=="alexa")return {agents:[],servers:[server]};
+      if(msg.speaker_action==="status")return voice;
+      window.speakerCall=msg;
+      if(msg.speaker_action==="pair"){
+        assertTarget(msg);
+        voice.devices=[{value:"demo-key",target:msg.target,label:"Study Echo — paired",available:true}];
+        voice.activity=[{at:1800000000,message:"Skill opened. Waiting for the question."}];
+        return {message:"Echo paired."};
+      }
+      if(msg.speaker_action==="test"){assertTarget(msg);return {message:"Test sent."}}
+      throw Error();
+      function assertTarget(m){if(m.target!=="media_player.study"||m.speaker!=="demo-key")throw Error()}
+    },
       callApi:async (method,url,data)=>{
         if(method==="DELETE")return;
         if(!admin)throw Error();
         if(data.handler)return {flow_id:"setup",menu_options:["connect","settings","review","alexa"]};
+        if(data.next_step_id==="alexa")return {step_id:"alexa",
+          description_placeholders:{endpoint:"/api/chatgpt_assist/alexa",external:"https://example.org/api/chatgpt_assist/alexa",configured:voice.enabled?"yes":"",paired:"0"},
+          data_schema:[{name:"enabled",default:voice.enabled},{name:"skill_id",default:voice.enabled?skillId:""},
+          {name:"user_id",default:voice.enabled?"voice":"",selector:{select:{options:[{label:"Echo user",value:"voice"}]}}},
+          {name:"limit",default:450}]};
+        if("enabled" in data && "skill_id" in data){
+          window.voiceConfig=data;voice.enabled=data.enabled;
+          return {type:"abort",reason:"alexa_saved"};
+        }
         if(data.next_step_id){
           stage=data.next_step_id;
           return {step_id:stage,description_placeholders:levels,data_schema:stage==="settings"?[model,effort,...["control","logs_access","history_access","administration"].map(toggle),{name:"automations",schema:[{name:"automation_ids",default:[]},{name:"new_automation_ids"},toggle("automation_apply")]},{name:"dashboards",schema:[{name:"dashboard_paths",default:[]}]},{name:"sensors",schema:[{name:"history_entity_ids",default:[]}]}]:[]};
@@ -365,9 +390,37 @@ async function settingsPage(width,provider="pending",admin=true) {
         }
         throw Error()
       }};
-  },{provider,admin});
+  },{provider,admin,voiceEnabled});
   return page
 }
+test("Alexa guided setup, live pairing, speaker test and disable on mobile",async()=>{
+ const page=await settingsPage(390,"codex");
+ try{
+   await page.getByRole("button",{name:"Alexa",exact:true}).click();
+   await page.getByText("Enable & continue").waitFor();
+   await page.screenshot({path:"test-results/alexa-setup.png",fullPage:true});
+   await page.getByText("Enable & continue").click();
+   await page.getByText(/Paste the skill ID/).waitFor();
+   await page.getByLabel("Alexa skill ID",{exact:true}).fill(" amzn1.ask.skill.example ");
+   await page.getByLabel("Home Assistant voice user").selectOption("voice");
+   await page.getByText("Enable & continue").click();
+   await page.getByText(/Waiting for a new Echo/).waitFor();
+   assert.deepEqual(await page.evaluate(()=>window.voiceConfig),{skill_id:"amzn1.ask.skill.example",user_id:"voice",enabled:true,limit:450});
+   await page.evaluate(()=>window.voice.devices=[{value:"demo-key",code:"012345",label:"New Echo",target:null}]);
+   await page.getByText("012345").waitFor({timeout:8000});
+   await page.getByLabel("Alexa Media Player for 012345").selectOption("media_player.study");
+   await page.getByText("Pair Echo",{exact:true}).click();
+   await page.getByText("Test speaker").click();
+   await page.getByText("Test sent.").waitFor();
+   assert.equal(await page.evaluate(()=>window.speakerCall.speaker_action),"test");
+   await page.screenshot({path:"test-results/alexa-connected.png",fullPage:true});
+   assert.ok(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
+   await page.getByText("Disable voice access").click();
+   await page.getByText("Enable & continue").waitFor();
+   assert.equal(await page.evaluate(()=>window.voiceConfig.enabled),false);
+ }finally{await page.close()}
+});
+
 test("phone sign-in opens the fixed verification page and polls without requesting tokens",async()=>{
  const page=await settingsPage(390);
  try{

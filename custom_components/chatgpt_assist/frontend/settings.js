@@ -1,4 +1,4 @@
-// Standalone admin view. All writes pass through HA's authenticated options flow.
+// Admin view. HA options flows manage service settings and an admin-only WebSocket handles speakers.
 const css = /* css */ `
 :host{display:block;min-height:100%;font:15px/1.5 system-ui,sans-serif}
 *{box-sizing:border-box}button,input,select{font:inherit;color:inherit}button,select{cursor:pointer}a{color:var(--blue);text-underline-offset:3px}button,a{touch-action:manipulation}button{border:none;background:none;display:inline-flex;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;font-weight:550}button:hover{background:var(--tint)}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
@@ -19,6 +19,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:390px;overflow:auto;f
 main{grid-template-columns:clamp(240px,23vw,300px) minmax(0,1fr);gap:0;max-width:none;padding:0;min-height:calc(100dvh - 66px)}aside{background:var(--tint);padding:36px 20px}section{width:min(640px,calc(100% - 88px));margin:46px auto 68px}aside>label{padding:0 6px;font-size:13px;font-weight:500;color:var(--muted)}aside select{color:var(--ink);font-size:14px}
 h1{font-size:27px;letter-spacing:-.9px;font-weight:620}.box{border:0;border-top:1px solid var(--edge);padding:22px 0;margin-top:24px;gap:19px;border-radius:0;box-shadow:none}.box h2{font-weight:570}.box h2:not(:first-child){margin-top:8px}.box>.row+.row{padding-top:16px;border-top:1px solid var(--edge)}.box a,.box>label{font-weight:500}
 .providers button[aria-pressed=true]{background:var(--tint)}.brand{background:#168567}.router{background:#252525}.primary,.primary:hover{color:var(--bg);background:var(--ink);padding:12px 21px;border-radius:32px}.switch:checked{background:#108866}
+.voice-stack,.voice-card{display:grid;min-width:0;gap:14px}.voice-stack>div:empty{display:none}.voice-card{padding:16px;border:1px solid var(--edge);border-radius:16px;overflow-wrap:anywhere}.voice-card details{font-size:14px}.voice-stack h2{margin:0!important}.voice-button{background:var(--wash);white-space:nowrap;border-radius:22px;font-size:13px;flex-shrink:0}.voice-button:hover{background:var(--edge)}.voice-badge{background:var(--wash);border-radius:20px;padding:6px 12px;font-size:13px;font-weight:600}.voice-code{font:600 24px monospace;letter-spacing:3px}.voice-disable{color:var(--error-color,#b42829);justify-self:start}.voice-event{display:flex;align-items:baseline;gap:14px;font-size:14px}.voice-event time{white-space:nowrap;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}.voice-card .row>div{min-width:0}.voice-stack .primary,details .primary{justify-content:center}.box input[readonly]{flex:1;min-width:0;margin:0;font:13px monospace}.voice-stack .notice{margin:0}
 @media(max-width:800px){main{display:block;min-height:auto}section{width:auto;margin:22px auto;padding:0 20px;max-width:660px}nav{display:flex;flex-wrap:wrap;margin:8px 0 0;justify-content:center}nav button{white-space:nowrap;gap:6px;padding:7px 10px;min-height:36px;font-size:13px}aside{padding:12px 15px}aside a{display:none}header{height:54px}.box{padding:16px 0;gap:14px;margin-top:16px}h1{font-size:24px}aside>label{display:flex;align-items:center;gap:12px}aside select{margin:0;flex:1;min-height:38px;padding:7px 10px}}
 @media(max-width:570px){.providers{grid-template-columns:1fr;gap:9px}.providers button{padding:10px 12px}.providers button:after{top:calc(50% - 7px)}header{font-size:14px}.actions .primary{flex:1;justify-content:center}.actions{padding-top:14px}nav{display:grid;grid-template-columns:1fr 1fr}nav button{justify-content:flex-start}.help{font-size:12px}aside:has(button:disabled) nav{display:none}section{margin-top:16px}h2{font-size:16px}}`;
 const paths = {
@@ -146,7 +147,7 @@ export function setup(host, hass, servers, requested) {
     version = 0,
     active,
     disposed = false;
-  let deviceTimer;
+  let deviceTimer, voiceTimer;
   let pairing = null;
   function beginPairing(launch) {
     if (location.protocol !== "https:") {
@@ -213,6 +214,7 @@ export function setup(host, hass, servers, requested) {
   }
   function reset() {
     clearTimeout(deviceTimer);
+    clearTimeout(voiceTimer);
     pairing?.cancel?.();
     pairing = null;
     version++;
@@ -290,6 +292,7 @@ export function setup(host, hass, servers, requested) {
     chooser.disabled = true;
     nav.inert = true;
     clearTimeout(deviceTimer);
+    clearTimeout(voiceTimer);
     if (values?.action !== "poll") info(values ? "Checking…" : "");
     try {
       if (!flow) {
@@ -307,9 +310,15 @@ export function setup(host, hass, servers, requested) {
         desc = step.description_placeholders || {};
       if (step.type === "abort" || step.type === "create_entry") {
         flow = null;
+        if (reason === "alexa_saved") {
+          await request();
+          if (!disposed && active === "alexa")
+            info(values.enabled ? "Voice settings saved." : "Voice access disabled.");
+          return;
+        }
         const saved =
           step.type === "create_entry" ||
-          ["connected", "alexa_saved", "configuration_applied", "configuration_restored"].includes(reason);
+          ["connected", "configuration_applied", "configuration_restored"].includes(reason);
         head(
           saved ? "Saved" : labels[active],
           saved
@@ -411,7 +420,8 @@ export function setup(host, hass, servers, requested) {
           const reset = !allowed.includes(field.value);
           if (reset) field.value = "default";
           effort.value = field.value;
-          hint.textContent = (reset ? "Reset to Model default. " : "") +
+          hint.textContent =
+            (reset ? "Reset to Model default. " : "") +
             (effort.disabled
               ? "No custom levels reported for this model." +
                 (device ? " Check for updates to ChatGPT Assist Device Login." : "")
@@ -775,32 +785,298 @@ export function setup(host, hass, servers, requested) {
             button("Reset", () => show(active)),
           );
           break;
-        case "alexa":
+        case "alexa": {
+          const enabled = desc.configured === "yes";
           head(
             "Alexa",
-            "Use a dedicated non-administrator account. Anyone near a paired Echo can use its permissions and history.",
+            enabled
+              ? "Manage the Echos that can use " + server.title + "."
+              : "Connect an Amazon skill, then pair each Echo that can use this service.",
           );
-          box.append(el("p", "Endpoint · Your external HTTPS URL + " + desc.endpoint));
-          toggle("enabled", "Enable voice bridge", "Disable to revoke voice access.");
-          text("skill_id", "Alexa skill ID");
-          dropdown("user_id", "Voice user");
-          text("limit", "Spoken characters (200–1000)");
-          box.append(
+          const doc = "https://github.com/asadkhalid-softdev/Hass-Os-Chatgpt/blob/main/docs/ALEXA.md";
+          const header = el("div", "", "row");
+          const badge = el("span", enabled ? "Voice enabled" : "Voice off", "voice-badge");
+          header.append(badge, link("Setup guide ↗", doc));
+          box.append(header);
+          const live = el("div", "", "voice-stack");
+          const status = el("div");
+          const speakers = el("div", "", "voice-stack");
+          const activity = el("div", "", "voice-stack");
+          const warning = (message) => el("div", message, "notice error");
+          if (enabled) {
+            live.append(status, speakers, activity);
+            box.append(live);
+            status.append(el("small", "Checking voice access and speakers…"));
+          }
+          if (desc.blocked) {
+            box.append(
+              warning(
+                "Configuration access blocks Alexa. Use a separate service or turn it off in Model & access.",
+              ),
+              button("Open Model & access", () => show("settings")),
+            );
+          }
+          const config = el("details");
+          config.open = !enabled || !!desc.failure;
+          const form = el("div");
+          config.append(el("summary", enabled ? "Skill & voice settings" : "1. Connect your skill"), form);
+          box.append(config);
+          const address = el("input");
+          address.readOnly = true;
+          address.value = desc.external || desc.endpoint;
+          address.setAttribute("aria-label", "HTTPS endpoint");
+          const copy = button(
+            desc.external ? "Copy" : "Copy path",
+            async () => {
+              try {
+                await navigator.clipboard.writeText(address.value);
+                copy.textContent = "Copied";
+              } catch {
+                address.select();
+                info("Copy the selected text.");
+              }
+            },
+            "voice-button",
+          );
+          const endpointRow = el("div", "", "row");
+          endpointRow.append(address, copy);
+          form.append(el("h2", "HTTPS endpoint"), endpointRow);
+          const help = el("p");
+          help.append(
+            "In the ",
+            link("Alexa Developer Console ↗", "https://developer.amazon.com/alexa/console/ask"),
+            desc.external
+              ? ", set your skill’s HTTPS endpoint to the address above. Verify it works outside your home."
+              : ", set your skill’s HTTPS endpoint to your public Home Assistant URL followed by this path.",
+          );
+          form.append(help);
+          text("skill_id", "Alexa skill ID", form);
+          const skill = form.querySelector("input:not([readonly])");
+          skill.placeholder = "amzn1.ask.skill.…";
+          skill.autocomplete = "off";
+          skill.spellcheck = false;
+          form.append(
+            el("small", "On the console’s skills list, choose Copy Skill ID for your custom skill."),
+          );
+          const voiceUsers = fields.user_id.choices.filter((o) => o.value);
+          const voice = select(
+            [{ label: "Choose an account", value: "" }, ...voiceUsers],
+            fields.user_id.value,
+          );
+          const owner = el("label", "Home Assistant voice user");
+          owner.append(voice);
+          form.append(
+            owner,
             el(
-              "p",
-              "Paired devices · " +
-                desc.paired +
-                ". Open the skill on the Echo, then refresh to select its spoken code and matching speaker.",
+              "small",
+              "Choose a dedicated non-administrator. Anyone near a paired Echo can use its permissions and shared chat history.",
             ),
           );
-          dropdown("device", "Echo pairing code or name", true);
-          dropdown("target", "Alexa Media Player", true);
-          actions(
-            "Save Alexa",
-            submit,
-            button("Refresh", () => show(active)),
+          if (!voiceUsers.length)
+            form.append(
+              warning(
+                "No eligible accounts. Create a non-administrator user in Settings → People, then reopen Alexa.",
+              ),
+            );
+          text("limit", "Spoken character limit", form);
+          const budget = form.querySelector('input[type="number"]');
+          budget.min = 200;
+          budget.max = 1000;
+          form.append(el("small", "200–1,000 characters. The default is 450."));
+          const storeSettings = (enable) => {
+            const skillId = skill.value.trim();
+            if (enable && !/^amzn1\.ask\.skill\.[a-zA-Z0-9-]+$/.test(skillId))
+              return info("Paste the skill ID beginning with amzn1.ask.skill.", true);
+            if (enable && !voice.value) return info("Choose a non-administrator voice user.", true);
+            if (enable && (!budget.value || !budget.checkValidity()))
+              return info("Enter a whole number between 200 and 1,000.", true);
+            if (
+              enable &&
+              desc.paired !== "0" &&
+              skillId !== original.skill_id &&
+              !window.confirm("Changing the skill ID removes all current speaker pairings. Continue?")
+            )
+              return;
+            request(
+              enable
+                ? { enabled: true, skill_id: skillId, user_id: voice.value, limit: Number(budget.value) }
+                : { ...original, enabled: false },
+            );
+          };
+          const original = {
+            skill_id: fields.skill_id.value || "",
+            user_id: fields.user_id.value || "",
+            limit: fields.limit.value,
+          };
+          const save = button(
+            enabled ? "Save settings" : "Enable & continue",
+            () => storeSettings(true),
+            "primary",
           );
+          save.disabled = !!desc.blocked || !voiceUsers.length;
+          form.append(save);
+          if (!enabled) {
+            box.append(
+              el("h2", "2. Pair your Echo"),
+              el(
+                "p",
+                "After you enable the skill, open it on your Echo. Its six-digit code will appear here.",
+              ),
+            );
+            break;
+          }
+          box.append(button("Disable voice access", () => storeSettings(false), "voice-disable"));
+          const current = () => !disposed && id === version && active === "alexa";
+          const call = (action, attrs = {}) =>
+            hass.callWS({
+              type: "chatgpt_assist/sidebar",
+              operation: "alexa",
+              entry_id: server.entry_id,
+              speaker_action: action,
+              ...attrs,
+            });
+          let previous,
+            running = false,
+            sequence = 0;
+          const act = async (action, item, target) => {
+            if (running) return;
+            if (action === "unpair" && !window.confirm("Unpair this Echo and revoke its voice access?"))
+              return;
+            running = true;
+            speakers.inert = true;
+            ++sequence;
+            clearTimeout(voiceTimer);
+            info(action === "test" ? "Sending a short spoken test…" : "Saving speaker…");
+            try {
+              const reply = await call(action, { speaker: item.value, target });
+              if (current()) info(reply.message);
+            } catch (error) {
+              if (current())
+                info(error?.message || "Could not update this speaker. Check Alexa Media Player.", true);
+            } finally {
+              running = false;
+              speakers.inert = false;
+              if (current()) refresh();
+            }
+          };
+          function renderSpeakers(state) {
+            const paired = state.devices.filter((d) => d.target);
+            const pending = state.devices.filter((d) => !d.target);
+            const heading = el("div", "", "row");
+            heading.append(
+              el("h2", "Paired Echos · " + paired.length),
+              button("Refresh", () => refresh(), "voice-button"),
+            );
+            speakers.replaceChildren(heading);
+            function picker(item, parent) {
+              const list = select(
+                [{ label: "Choose the matching speaker", value: "" }, ...state.targets],
+                item.target || "",
+              );
+              list.setAttribute("aria-label", "Alexa Media Player for " + (item.code || item.label));
+              const pair = button(
+                item.target ? "Save speaker" : "Pair Echo",
+                () => act("pair", item, list.value),
+                "primary",
+              );
+              const sync = () => (pair.disabled = !list.value || list.value === item.target || !!state.issue);
+              list.onchange = sync;
+              sync();
+              parent.append(list, pair);
+            }
+            for (const item of paired) {
+              const card = el("div", "", "voice-card");
+              const row = el("div", "", "row");
+              const title = el("div", item.label.replace(/ — paired$/, ""));
+              title.append(el("small", (item.available ? "" : "Unavailable · ") + item.target));
+              const test = button("Test speaker", () => act("test", item, item.target), "voice-button");
+              test.disabled = !!state.issue || !state.notify;
+              row.append(title, test);
+              const edit = el("details"),
+                body = el("div");
+              edit.append(el("summary", "Change or unpair"), body);
+              picker(item, body);
+              body.append(button("Unpair Echo", () => act("unpair", item, item.target), "voice-disable"));
+              card.append(row, edit);
+              speakers.append(card);
+            }
+            const discover = el("details"),
+              content = el("div");
+            discover.open = !paired.length || !!pending.length;
+            discover.append(
+              el("summary", paired.length ? "Pair another Echo" : "Pair your first Echo"),
+              content,
+            );
+            content.append(
+              el(
+                "p",
+                "Say “Alexa, open” followed by your skill’s invocation name. Match the six-digit code you hear with the same speaker below.",
+              ),
+            );
+            if (!pending.length)
+              content.append(el("small", "Waiting for a new Echo… This page checks automatically."));
+            for (const item of pending) {
+              const card = el("div", "", "voice-card");
+              card.append(el("strong", item.code, "voice-code"));
+              picker(item, card);
+              content.append(card);
+            }
+            speakers.append(discover);
+          }
+          async function refresh() {
+            if (!current() || running) return;
+            clearTimeout(voiceTimer);
+            const seq = ++sequence;
+            try {
+              if (document.hidden) return;
+              const state = await call("status");
+              if (!current() || seq !== sequence) return;
+              status.replaceChildren();
+              if (!state.enabled) {
+                status.append(warning("Voice access changed. Reopen Alexa settings."));
+                speakers.replaceChildren();
+                previous = undefined;
+                return;
+              }
+              const issue =
+                state.issue ||
+                (!state.targets.length
+                  ? "No speakers found. Set up Alexa Media Player and enable your Echo’s media player entity."
+                  : !state.notify
+                    ? "The notification service is missing. Check Alexa Media Player sign-in."
+                    : "");
+              badge.textContent = issue || desc.blocked ? "Needs attention" : "Voice enabled";
+              if (issue && !desc.blocked) status.append(warning(issue));
+              const key = JSON.stringify([state.devices, state.targets, state.notify, state.issue]);
+              if (key !== previous) {
+                renderSpeakers(state);
+                previous = key;
+              }
+              activity.replaceChildren(el("h2", "Recent activity"));
+              if (!state.activity.length)
+                activity.append(
+                  el("small", "Open the skill, then ask a question. Verified requests will appear here."),
+                );
+              for (const event of state.activity) {
+                const row = el("div", "", "voice-event");
+                row.append(
+                  el("time", new Date(event.at * 1000).toLocaleTimeString()),
+                  el("span", event.message),
+                );
+                activity.append(row);
+              }
+            } catch {
+              if (current() && seq === sequence)
+                status.replaceChildren(
+                  warning("Can’t check Alexa. Refresh this page or check the Home Assistant connection."),
+                );
+            } finally {
+              if (current() && seq === sequence) voiceTimer = setTimeout(refresh, 4500);
+            }
+          }
+          refresh();
           break;
+        }
         case "review":
           head("Review changes", "Inspect a proposal or restore a saved backup.");
           dropdown("proposal_id", "Proposal");

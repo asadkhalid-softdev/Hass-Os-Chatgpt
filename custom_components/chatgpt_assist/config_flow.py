@@ -14,6 +14,7 @@ from homeassistant.data_entry_flow import section
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.http import current_request
+from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.selector import (
     BooleanSelector,
     SelectSelector,
@@ -416,10 +417,11 @@ class ChatGPTOptionsFlow(OptionsFlow):
         if user_input is not None:
             request = current_request.get()
             actor = request.get("hass_user") if request is not None else None
-            if not actor or not actor.is_admin:
+            if not actor or not actor.is_admin or not actor.is_active:
                 return self.async_abort(reason="alexa_admin_required")
             try:
                 values = {key: user_input[key] for key in ("enabled", "skill_id", "user_id", "limit")}
+                values["skill_id"] = values["skill_id"].strip()
                 await bridge.configure(entry_id, values, user_input.get("device"), user_input.get("target"))
                 return self.async_abort(reason="alexa_saved")
             except (ValueError, HomeAssistantError) as err:
@@ -431,13 +433,15 @@ class ChatGPTOptionsFlow(OptionsFlow):
             if user.is_active and not user.system_generated and not user.is_admin
         ]
         devices = bridge.pairing_choices(entry_id)
-        from homeassistant.helpers import entity_registry as er
-
-        targets = [
-            {"value": item.entity_id, "label": item.name or item.original_name or item.entity_id}
-            for item in er.async_get(self.hass).entities.values()
-            if item.platform == "alexa_media" and item.domain == "media_player"
-        ]
+        targets = bridge.targets()
+        try:
+            external = get_url(
+                self.hass, require_ssl=True, allow_internal=False, allow_ip=False, prefer_external=True
+            )
+        except NoURLAvailableError:
+            external = ""
+        if not any(item["value"] == settings.get("user_id") for item in users):
+            users.insert(0, {"label": "Choose a non-administrator account", "value": ""})
         fields = {
             vol.Required("enabled", default=settings.get("enabled", False)): BooleanSelector(),
             vol.Required("skill_id", default=settings.get("skill_id", DEFAULT_SKILL)): str,
@@ -457,6 +461,9 @@ class ChatGPTOptionsFlow(OptionsFlow):
             errors=errors,
             description_placeholders={
                 "endpoint": URL,
+                "external": external.rstrip("/") + URL if external else "",
+                "blocked": "yes" if self.config_entry.options.get("administration") else "",
+                "configured": "yes" if settings.get("enabled") else "",
                 "failure": failure,
                 "paired": str(len(settings.get("devices", {}))),
             },
