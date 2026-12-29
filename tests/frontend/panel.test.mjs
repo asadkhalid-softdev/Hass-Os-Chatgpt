@@ -410,7 +410,8 @@ async function settingsPage(width,provider="pending",admin=true,voiceEnabled=fal
     const voice = window.voice={enabled:voiceEnabled,connected:voiceEnabled,revision:"one",notify:true,issue:"",devices:[],
       targets:[{value:"media_player.study",label:"Study Echo"}],activity:[]};
     panel.hass={user:{id:"example",is_admin:admin},connection:{},callWS:async(msg)=>{
-      if(msg.operation!=="alexa")return {agents:[],servers:[server]};
+      if(msg.operation==="history")return {messages:[{role:"assistant",content:"Saved conversation"}],busy:false};
+      if(msg.operation!=="alexa")return {agents:provider==="pending"?[]:[server],servers:[server]};
       if(msg.speaker_action==="status"){
         if(window.statusOffline)throw Error();
         return voice;
@@ -626,6 +627,35 @@ test("mobile setup, access controls and admin boundary",async()=>{
      assert.ok(await page.evaluate(()=>document.body.scrollWidth<=innerWidth))
    }finally{await page.close()}
  }
+});
+
+test("sidebar and browser navigation switch the mounted settings panel back to chat",async()=>{
+  for(const signal of ["location-changed","route"]){
+    const page=await settingsPage(390,"openrouter");
+    try{
+      const save=page.getByText("Save changes");
+      await save.waitFor();
+      await page.evaluate(signal=>{
+        window.panel=document.querySelector("chatgpt-assist-panel");
+        history.pushState(null,"","/chatgpt-assist");
+        if(signal==="route")window.panel.route={path:"/"};
+        else window.dispatchEvent(new CustomEvent(signal));
+      },signal);
+      const chat=page.getByText("Saved conversation");
+      await chat.waitFor({timeout:4000});
+      assert.equal(await save.count(),0);
+      const input=page.getByRole("textbox",{name:"Your message"});
+      await input.fill("Draft");
+      await page.evaluate(()=>window.dispatchEvent(new CustomEvent("location-changed")));
+      assert.equal(await input.inputValue(),"Draft");
+      await page.goBack();
+      await save.waitFor({timeout:4000});
+      assert.equal(await input.isVisible(),false);
+      await page.goForward();
+      await chat.waitFor({timeout:4000});
+      assert.equal(await page.evaluate(()=>window.panel===document.querySelector("chatgpt-assist-panel")),true);
+    }finally{await page.close()}
+  }
 });
 
 test("chat settings opens the selected service without passing credentials",async()=>{

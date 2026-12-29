@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.15.3
+
+- Selecting **ChatGPT Assist** in the Home Assistant sidebar while in Settings now returns to chat without a page refresh. Browser Back and Forward also switch between these views.
+- Restart Home Assistant Core after updating the integration, then refresh your browser once. The Device Login app does not need an update.
+
 ## 0.15.2
 
 - Alexa settings now check live voice status after **Enable & continue**. If the check fails, the page offers **Check again** instead of reporting success.

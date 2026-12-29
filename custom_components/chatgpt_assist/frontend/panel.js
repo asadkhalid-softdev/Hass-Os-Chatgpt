@@ -221,6 +221,11 @@ class ChatGPTAssistPanel extends HTMLElement {
         this._applyAppearance();
       }
     };
+    this._locationChanged = () => {
+      if (!this.isConnected || !this._started || !this._hass) return;
+      if (!/^\/chatgpt-assist(?:\/settings)?\/?$/.test(location.pathname)) return;
+      if (this._panelPath !== this._currentPath()) this._startPanel();
+    };
     this._outsideMenu = (event) => {
       if (this._menu.open && !event.composedPath().includes(this._menu)) this._menu.open = false;
     };
@@ -244,39 +249,64 @@ class ChatGPTAssistPanel extends HTMLElement {
     if (!this._built) this._build();
     this._applyAppearance();
     if (!this._started || adminChanged || oldUser !== value.user?.id || oldConnection !== value.connection) {
-      this._settingsPage?.dispose();
-      this._settingsPage=null;
-      this._settingsHost?.remove();
-      this._shell.hidden=false;
-      this._started = true;
-      this._generation++;
-      this._resetExtras();
-      this._messages = [];
-      this._entryId = null;
-      this._busy = false;
-      this._ready = false;
-      this._agents = [];
-      this._servers = [];
-      this._select.replaceChildren();
-      this._selectRow.hidden = true;
-      this._settingsLink.hidden = this._settingsButton.hidden = !value.user?.is_admin;
-      this._input.value = "";
-      this._menu.open = false;
-      if (this._dialog.open) this._dialog.close();
-      this._alert.hidden = true;
-      clearTimeout(this._pollTimer);
-      clearTimeout(this._voiceTimer);
-      this._renderMessages();
-      this._initialize();
+      this._startPanel();
+    } else {
+      this._locationChanged();
     }
+  }
+
+  // Home Assistant can reuse the same panel element when only its subpage changes.
+  set route(value) {
+    this._route = value;
+    this._locationChanged();
+  }
+
+  get route() { return this._route; }
+
+  _currentPath() {
+    return location.pathname.replace(/\/$/, "") + location.search;
+  }
+
+  _startPanel() {
+    const value = this._hass;
+    this._panelPath = this._currentPath();
+    this._settingsPage?.dispose();
+    this._settingsPage=null;
+    this._settingsHost?.remove();
+    this._shell.hidden=false;
+    this._started = true;
+    this._generation++;
+    this._resetExtras();
+    this._messages = [];
+    this._entryId = null;
+    this._busy = false;
+    this._ready = false;
+    this._agents = [];
+    this._servers = [];
+    this._select.replaceChildren();
+    this._selectRow.hidden = true;
+    this._settingsLink.hidden = this._settingsButton.hidden = !value.user?.is_admin;
+    this._input.value = "";
+    this._menu.open = false;
+    if (this._dialog.open) this._dialog.close();
+    this._alert.hidden = true;
+    clearTimeout(this._pollTimer);
+    clearTimeout(this._voiceTimer);
+    this._renderMessages();
+    this._initialize();
   }
 
   connectedCallback() {
     this._systemTheme.addEventListener("change", this._themeChange);
     window.addEventListener("storage", this._storageChange);
+    window.addEventListener("location-changed", this._locationChanged);
+    window.addEventListener("popstate", this._locationChanged);
     document.addEventListener("pointerdown", this._outsideMenu, true);
     if (!this._built) this._build();
-    else if (this._hass && this._started) this._initialize();
+    else if (this._hass && this._started) {
+      if (this._panelPath === this._currentPath()) this._initialize();
+      else this._startPanel();
+    }
     this._applyAppearance();
   }
 
@@ -639,7 +669,7 @@ class ChatGPTAssistPanel extends HTMLElement {
         this._settingsHost.textContent="Loading settings…";
         let setup;
         try {
-          ({setup}=await import("./settings.js?v=0.15.2"));
+          ({setup}=await import("./settings.js?v=0.15.3"));
         } catch {
           if(generation===this._generation)this._settingsHost.textContent="Settings could not load. Refresh the page after updating Home Assistant.";
           return;
@@ -847,6 +877,8 @@ class ChatGPTAssistPanel extends HTMLElement {
   disconnectedCallback() {
     this._systemTheme.removeEventListener("change", this._themeChange);
     window.removeEventListener("storage", this._storageChange);
+    window.removeEventListener("location-changed", this._locationChanged);
+    window.removeEventListener("popstate", this._locationChanged);
     document.removeEventListener("pointerdown", this._outsideMenu, true);
     this._settingsPage?.dispose();
     this._settingsHost?.remove();
