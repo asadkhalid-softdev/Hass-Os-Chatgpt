@@ -50,7 +50,11 @@ async def test_account_flow_models_and_default_no_control(tmp_path, monkeypatch)
         assert rejected["errors"]["base"] == "invalid_model"
         created = await flow.async_step_model({"model": "eligible"})
         assert created["reason"] == "connected"
-        assert update.call_args.kwargs["options"] == {"model": "eligible", "control": False}
+        assert update.call_args.kwargs["options"] == {
+            "model": "eligible",
+            "control": False,
+            "reasoning_effort": "default",
+        }
     finally:
         await hass.async_stop()
 

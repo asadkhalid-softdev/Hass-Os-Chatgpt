@@ -113,6 +113,36 @@ async def local_host_id(hass):
     return host["id"]
 
 
+def effort_map(rows, provider):
+    """Limit posted choices to known values and the selected model's capabilities."""
+    result = {}
+    for row in rows:
+        model = row["value"]
+        desktop = provider not in ("codex", "openrouter")
+        allowed = reasoning_efforts(model) if desktop else REASONING_EFFORTS
+        advertised = row.get("efforts", allowed if desktop else [])
+        if not isinstance(advertised, (tuple, list)):
+            advertised = []
+        result[model] = [e for e in allowed if e == "default" or e in advertised]
+    return result
+
+
+def effort_selector(efforts):
+    # HA validates the whole submitted form before calling the step. The union
+    # permits changing both fields together. The step checks the specific pair.
+    labels = {"default": "Model default", "xhigh": "Extra high", "max": "Maximum"}
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=[
+                {"value": e, "label": labels.get(e, e.capitalize())}
+                for e in REASONING_EFFORTS
+                if any(e in values for values in efforts.values())
+            ],
+            mode=SelectSelectorMode.DROPDOWN,
+        )
+    )
+
+
 def selectors(models):
     return [
         {"value": m["value"], "label": m["label"] + (" · Chat only" if not m.get("tools", True) else "")}
@@ -317,15 +347,24 @@ class ChatGPTOptionsFlow(OptionsFlow):
         entry = self.config_entry
         errors = {}
         choices = {m["value"]: m for m in self.models}
+        efforts = effort_map(self.models, self.record.get("provider"))
+        selected = entry.options.get("model")
+        if selected not in choices:
+            selected = next(iter(choices))
+        effort = entry.options.get("reasoning_effort", "default")
         if user_input is not None:
             model = user_input["model"]
             if model not in choices:
                 errors["base"] = "invalid_model"
+            elif user_input.get("reasoning_effort", "default") not in efforts[model]:
+                selected, effort = model, "default"
+                errors["reasoning_effort"] = "unsupported_reasoning_effort"
             elif entry.data.get("provider", "chatgpt") != self.previous:
                 return self.async_abort(reason="wrong_provider")
             else:
                 uid = None
                 options = {**entry.options, "model": model, "control": entry.options.get("control", False)}
+                options["reasoning_effort"] = user_input.get("reasoning_effort", "default")
                 if self.record.get("provider") == "codex":
                     if time.monotonic() >= self.deadline:
                         return self.async_abort(reason="device_expired")
@@ -336,11 +375,9 @@ class ChatGPTOptionsFlow(OptionsFlow):
                             return self.async_abort(reason="wrong_provider")
                     except codex.DeviceError as err:
                         return self.async_abort(reason="device_" + err.reason)
-                    options.update(model_tools=True, web_search=False, reasoning_effort="default")
+                    options.update(model_tools=True, web_search=False)
                 elif self.record.get("provider") == "openrouter":
-                    options.update(
-                        model_tools=choices[model]["tools"], web_search=False, reasoning_effort="default"
-                    )
+                    options.update(model_tools=choices[model]["tools"], web_search=False)
                 else:
                     uid = account_id(self.record)
                     if any(e.unique_id == uid for e in self.hass.config_entries.async_entries(DOMAIN)):
@@ -352,14 +389,16 @@ class ChatGPTOptionsFlow(OptionsFlow):
                 return self.async_abort(reason="connected")
         return self.async_show_form(
             step_id="model",
+            description_placeholders={"efforts": json.dumps(efforts)},
             data_schema=vol.Schema(
                 {
                     vol.Required(
                         "model",
-                        default=entry.options.get("model")
-                        if entry.options.get("model") in choices
-                        else next(iter(choices)),
-                    ): SelectSelector(SelectSelectorConfig(options=selectors(self.models)))
+                        default=selected,
+                    ): SelectSelector(SelectSelectorConfig(options=selectors(self.models))),
+                    vol.Required(
+                        "reasoning_effort", default=effort if effort in efforts[selected] else "default"
+                    ): effort_selector(efforts),
                 }
             ),
             errors=errors,
@@ -507,7 +546,9 @@ class ChatGPTOptionsFlow(OptionsFlow):
             selected_model = user_input.get("model", selected_model)
             if user_input.get("reasoning_effort", "default") not in REASONING_EFFORTS:
                 errors["reasoning_effort"] = "invalid_reasoning_effort"
-            elif user_input.get("reasoning_effort", "default") not in reasoning_efforts(selected_model):
+            elif user_input.get("reasoning_effort", "default") not in getattr(self, "model_efforts", {}).get(
+                selected_model, ("default",)
+            ):
                 errors["reasoning_effort"] = "unsupported_reasoning_effort"
             for field, (select_all, select_none, kind) in bulk_fields.items():
                 if user_input.get(select_all) and user_input.get(select_none):
@@ -543,7 +584,7 @@ class ChatGPTOptionsFlow(OptionsFlow):
                     options.update(
                         model_tools=self.router_models[selected_model],
                         web_search=False,
-                        reasoning_effort="default",
+                        reasoning_effort=user_input.get("reasoning_effort", "default"),
                     )
                 return self.async_create_entry(title="", data=options)
         try:
@@ -555,9 +596,10 @@ class ChatGPTOptionsFlow(OptionsFlow):
                 else:
                     rows = await openrouter.models(async_get_clientsession(self.hass), token)
                 self.router_models = {m["value"]: m["tools"] for m in rows}
-                models = selectors(rows)
             else:
-                models = await available_models(async_get_clientsession(self.hass), token)
+                rows = await available_models(async_get_clientsession(self.hass), token)
+            self.model_efforts = effort_map(rows, provider)
+            models = selectors(rows)
         except codex.DeviceError as err:
             return self.async_abort(reason="device_" + err.reason)
         except (ConnectionError, AuthError, ModelError):
@@ -576,7 +618,7 @@ class ChatGPTOptionsFlow(OptionsFlow):
                 "dashboard_paths": sorted(scopes(self.config_entry.options, "dashboard")),
             }
         )
-        if suggested.get("reasoning_effort", "default") not in reasoning_efforts(selected_model):
+        if suggested.get("reasoning_effort", "default") not in self.model_efforts.get(selected_model, ()):
             suggested = {**suggested, "reasoning_effort": "default"}
         return self.async_show_form(
             step_id="settings",
@@ -590,29 +632,7 @@ class ChatGPTOptionsFlow(OptionsFlow):
                             vol.Required(
                                 "reasoning_effort",
                                 default=suggested.get("reasoning_effort", "default"),
-                            ): SelectSelector(
-                                SelectSelectorConfig(
-                                    options=[
-                                        {
-                                            "value": effort,
-                                            "label": {
-                                                "default": "Model default",
-                                                "none": "None",
-                                                "minimal": "Minimal",
-                                                "low": "Low",
-                                                "medium": "Medium",
-                                                "high": "High",
-                                                "xhigh": "Extra high",
-                                                "max": "Maximum",
-                                            }[effort],
-                                        }
-                                        for effort in (
-                                            ("default",) if router else reasoning_efforts(selected_model)
-                                        )
-                                    ],
-                                    mode=SelectSelectorMode.DROPDOWN,
-                                )
-                            ),
+                            ): effort_selector(self.model_efforts),
                             vol.Required(
                                 "control", default=self.config_entry.options.get("control", False)
                             ): BooleanSelector(),
@@ -672,5 +692,5 @@ class ChatGPTOptionsFlow(OptionsFlow):
                 _group_settings(suggested),
             ),
             errors=section_errors,
-            description_placeholders={"discovery_notice": notice},
+            description_placeholders={"discovery_notice": notice, "efforts": json.dumps(self.model_efforts)},
         )

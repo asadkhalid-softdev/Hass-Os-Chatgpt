@@ -104,7 +104,7 @@ class Server:
         try:
             await self.rpc(
                 "initialize",
-                {"clientInfo": {"name": "chatgpt_assist", "title": "ChatGPT Assist", "version": "0.14.0"}},
+                {"clientInfo": {"name": "chatgpt_assist", "title": "ChatGPT Assist", "version": "0.14.1"}},
             )
             await self.send({"method": "initialized"})
         except BaseException:
@@ -174,14 +174,32 @@ class Server:
                 and isinstance(name, str)
                 and re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", name)
             ):
-                found.append({"value": name, "label": row.get("displayName") or name, "tools": True})
+                efforts = [
+                    option["reasoningEffort"]
+                    for option in (row.get("supportedReasoningEfforts") or [])
+                    if isinstance(option, dict) and isinstance(option.get("reasoningEffort"), str)
+                ]
+                found.append(
+                    {
+                        "value": name,
+                        "label": row.get("displayName") or name,
+                        "tools": True,
+                        "efforts": efforts,
+                    }
+                )
         if not found:
             raise Failure("models")
         return found
 
     async def generate(self, payload):
-        if payload["model"] not in {row["value"] for row in await self.models()}:
+        models = {row["value"]: row for row in await self.models()}
+        if payload["model"] not in models:
             raise Failure("models")
+        turn_options = {}
+        if "effort" in payload:
+            if payload["effort"] not in models[payload["model"]]["efforts"]:
+                raise Failure("effort")
+            turn_options["effort"] = payload["effort"]
         check_limits(await self.rpc("account/rateLimits/read", {}))
         thread = (
             await self.rpc(
@@ -200,7 +218,12 @@ class Server:
         turn = (
             await self.rpc(
                 "turn/start",
-                {"threadId": thread, "input": payload["input"], "outputSchema": payload["schema"]},
+                {
+                    "threadId": thread,
+                    "input": payload["input"],
+                    "outputSchema": payload["schema"],
+                    **turn_options,
+                },
             )
         )["turn"]["id"]
         last = None

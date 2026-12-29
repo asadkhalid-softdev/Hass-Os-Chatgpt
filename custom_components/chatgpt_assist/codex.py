@@ -8,7 +8,7 @@ import socket
 import struct
 
 from .api import ModelError
-from .const import MAX_INPUT_BYTES, NAMESPACE
+from .const import MAX_INPUT_BYTES, NAMESPACE, REASONING_EFFORTS
 
 SOCKET = "/share/.chatgpt-assist.sock"
 VERIFY = "https://auth.openai.com/codex/device"
@@ -19,6 +19,7 @@ ERRORS = {
     "quota": "Included Codex usage is exhausted or could not be verified. No request was sent to the model.",
     "credits": "Codex reports available credits. Subscription-only mode blocked the request.",
     "busy": "Codex is busy. Wait before retrying.",
+    "effort": "This model no longer supports that effort. Choose Model default in Model & access.",
     "models": "Choose an available text and vision model in Settings.",
     "expired": "The sign-in expired. Start again.",
     "unsafe_tool": "Codex requested an unsupported operation.",
@@ -84,7 +85,10 @@ def choices(reply):
         )
     ):
         raise DeviceError("models")
-    return [{"value": m["value"], "label": m["label"], "tools": True} for m in models]
+    return [
+        {"value": m["value"], "label": m["label"], "tools": True, "efforts": m.get("efforts", [])}
+        for m in models
+    ]
 
 
 def build_turn(model, inputs, tools):
@@ -130,8 +134,12 @@ def build_turn(model, inputs, tools):
     }
 
 
-async def response(session, model, inputs, tools):
+async def response(session, model, inputs, tools, *, reasoning_effort="default"):
     payload = build_turn(model, inputs, tools)
+    if reasoning_effort != "default":
+        if reasoning_effort not in REASONING_EFFORTS:
+            raise DeviceError("effort")
+        payload["effort"] = reasoning_effort
     answer = (await call(session, "chat", payload)).get("answer")
     if not isinstance(answer, dict) or not all(
         isinstance(answer.get(k), str) for k in ("text", "tool", "arguments")

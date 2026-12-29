@@ -521,6 +521,41 @@ async def test_disabling_administration_does_not_resend_sensitive_history(enviro
     provider.assert_not_called()
 
 
+@pytest.mark.parametrize("provider", ["codex", "openrouter", "chatgpt"])
+async def test_model_specific_effort_settings(environment, monkeypatch, provider):
+    from custom_components.chatgpt_assist import config_flow as flows
+
+    hass, entry, _, _, _ = environment
+    entry.data = {"provider": provider, "device_session": "demo"}
+    entry.runtime_data.access_token = AsyncMock(return_value="fake")
+    rows = [
+        {"value": "test", "label": "Vision", "tools": True, "efforts": ["low", "high", "bogus"]},
+        {"value": "other", "label": "Simple", "tools": True, "efforts": []},
+    ]
+    monkeypatch.setattr(flows.codex, "call", AsyncMock(return_value={"models": rows}))
+    monkeypatch.setattr(flows.openrouter, "models", AsyncMock(return_value=rows))
+    monkeypatch.setattr(flows, "available_models", AsyncMock(return_value=rows))
+    monkeypatch.setattr(flows, "async_get_clientsession", lambda hass: None)
+    monkeypatch.setattr(ChatGPTOptionsFlow, "config_entry", property(lambda self: entry))
+    flow = ChatGPTOptionsFlow()
+    flow.hass = hass
+    form = await flow.async_step_settings()
+    assert json.loads(form["description_placeholders"]["efforts"]) == {
+        "test": ["default", "low", "high"],
+        "other": ["default"],
+    }
+    bad = await flow.async_step_settings(
+        validate_settings(form, {"model": "other", "reasoning_effort": "high"})
+    )
+    assert bad["errors"]["reasoning_effort"] == "unsupported_reasoning_effort"
+    saved = await flow.async_step_settings(validate_settings(form, {"reasoning_effort": "high"}))
+    assert saved["data"]["reasoning_effort"] == "high"
+    entry.options.update(saved["data"])
+    assert suggested_settings(await flow.async_step_settings())["reasoning_effort"] == "high"
+    if provider == "codex":
+        entry.runtime_data.access_token.assert_not_called()
+
+
 async def test_reasoning_options_preserve_defaults_save_and_validate(environment, monkeypatch):
     from custom_components.chatgpt_assist import config_flow as flow_module
     from custom_components.chatgpt_assist.const import REASONING_EFFORTS
@@ -578,8 +613,8 @@ async def test_model_change_rejects_minimal_and_old_invalid_setting_is_not_silen
     values = validate_settings(form, {"model": "gpt-6.1-sol", "reasoning_effort": "minimal"})
     invalid = await flow.async_step_settings(values)
     assert invalid["errors"]["reasoning_effort"] == "unsupported_reasoning_effort"
-    fields = {key.schema: value for key, value in settings_fields(invalid).items()}
-    choices = {item["value"] for item in fields["reasoning_effort"].config["options"]}
+    advertised = json.loads(invalid["description_placeholders"]["efforts"])
+    choices = set(advertised["gpt-6.1-sol"])
     assert "minimal" not in choices and "none" not in choices
     assert {"default", "low", "medium", "high", "xhigh", "max"} == choices
     assert entry.options["model"] == "test"

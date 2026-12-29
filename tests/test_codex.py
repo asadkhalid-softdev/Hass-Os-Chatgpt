@@ -47,14 +47,15 @@ async def test_require_personal_chatgpt(account):
     assert server.rpc.await_count == 1
 
 
-async def test_ephemeral_codex_request():
+@pytest.mark.parametrize("effort", [None, "high"])
+async def test_ephemeral_codex_request(effort):
     server = bridge.Server(None)
     server.rpc = AsyncMock(
         side_effect=[
             {"account": {"type": "chatgpt", "planType": "plus"}},
             {
                 "data": [
-                    MODEL,
+                    {**MODEL, "supportedReasoningEfforts": [{"reasoningEffort": "high"}]},
                     {**MODEL, "model": "hidden", "hidden": True},
                     {"model": "text", "inputModalities": ["text"]},
                 ]
@@ -75,11 +76,35 @@ async def test_ephemeral_codex_request():
         },
         {"method": "turn/completed", "params": {"threadId": "a", "turn": {"id": "b", "status": "completed"}}},
     ]
-    result = await server.generate(codex.build_turn("vision", [{"role": "user", "content": "hi"}], []))
+    payload = codex.build_turn("vision", [{"role": "user", "content": "hi"}], [])
+    if effort:
+        payload["effort"] = effort
+    result = await server.generate(payload)
+    params = server.rpc.await_args.args[1]
+    assert params.get("effort") == effort
+    assert ("effort" in params) == bool(effort)
     assert result["answer"]["text"] == "hello"
     thread = server.rpc.await_args_list[3].args[1]
     assert thread["ephemeral"] and thread["sandbox"] == "read-only" and thread["approvalPolicy"] == "never"
     assert not server.rpc.await_args.args[1]["outputSchema"]["additionalProperties"]
+
+
+async def test_device_rejects_stale_level_before_sending():
+    server = bridge.Server(None)
+    server.models = AsyncMock(return_value=[{"value": "vision", "efforts": ["low"]}])
+    server.rpc = AsyncMock()
+    with pytest.raises(bridge.Failure, match="effort"):
+        await server.generate({"model": "vision", "effort": "high"})
+    server.rpc.assert_not_called()
+
+
+async def test_device_client_passes_effort(monkeypatch):
+    rpc = AsyncMock(return_value={"answer": {"text": "ok", "arguments": "", "tool": ""}})
+    monkeypatch.setattr(codex, "call", rpc)
+    await codex.response("demo", "vision", [], [], reasoning_effort="low")
+    assert rpc.await_args.args[2]["effort"] == "low"
+    await codex.response("demo", "vision", [], [])
+    assert "effort" not in rpc.await_args.args[2]
 
 
 async def test_tool_allowlist_and_image(monkeypatch):
@@ -120,7 +145,7 @@ async def test_device_login_bound_to_admin_and_service(tmp_path, monkeypatch):
         side_effect=[
             {"url": codex.VERIFY, "code": "DEMO-1234"},
             {"waiting": True},
-            {"models": [{"value": "vision", "label": "Vision"}]},
+            {"models": [{"value": "vision", "label": "Vision", "efforts": ["low"]}]},
             {},
         ]
     )
@@ -138,7 +163,12 @@ async def test_device_login_bound_to_admin_and_service(tmp_path, monkeypatch):
         assert (await flow.async_step_device({"action": "poll"}))["step_id"] == "device"
         assert (await flow.async_step_device({"action": "poll"}))["step_id"] == "model"
         update.assert_not_called()
-        assert (await flow.async_step_model({"model": "vision"}))["reason"] == "connected"
+        assert (await flow.async_step_model({"model": "vision", "reasoning_effort": "high"}))["errors"]
+        update.assert_not_called()
+        assert (await flow.async_step_model({"model": "vision", "reasoning_effort": "low"}))[
+            "reason"
+        ] == "connected"
+        assert update.call_args.kwargs["options"]["reasoning_effort"] == "low"
         assert update.call_args.kwargs["data"] == {"provider": "codex", "device_session": flow.device_session}
         assert not update.call_args.kwargs["options"]["control"]
         rpc.assert_awaited_with(flow.device_session, "commit")

@@ -101,6 +101,7 @@ const errors = {
   models_unavailable: "No eligible ChatGPT models could be loaded. Check your plan and connection.",
   router_offline: "OpenRouter is unavailable. Check your connection or replace the key.",
   invalid_automation_id: "Use letters, numbers, underscores or hyphens for automation IDs.",
+  invalid_reasoning_effort: "Select an available reasoning effort.",
   unsupported_reasoning_effort: "Choose a supported reasoning effort.",
   already_configured: "This ChatGPT account is already connected.",
   no_proposals: "No changes to review. Ask the assistant to prepare a change first.",
@@ -355,6 +356,7 @@ export function setup(host, hass, servers, requested) {
         );
         input.onchange = () => (field.value = input.value);
         if (input.value) field.value = input.value;
+        input.setAttribute("aria-label", title);
         label.append(input);
         box.append(label);
         return input;
@@ -386,10 +388,41 @@ export function setup(host, hass, servers, requested) {
           input.replaceChildren(...matches.map((o) => new Option(o.label, o.value)));
           input.value = fields.model.value;
           statusText();
+          showEfforts();
         };
         input.addEventListener("change", statusText);
         statusText();
         input.parentNode.append(status);
+        const effort = dropdown("reasoning_effort", "Reasoning effort");
+        const levels = JSON.parse(desc.efforts || "{}");
+        const hint = el("small");
+        hint.setAttribute("role", "status");
+        function showEfforts() {
+          if (!effort) return;
+          const field = fields.reasoning_effort;
+          const allowed = levels[input.value] || ["default"];
+          const choices = field.choices.filter((choice) => allowed.includes(choice.value));
+          effort.replaceChildren(...choices.map((o) => new Option(o.label, o.value)));
+          effort.disabled = choices.length <= 1;
+          if (!input.value) {
+            hint.textContent = "Select a model to see available levels.";
+            return;
+          }
+          const reset = !allowed.includes(field.value);
+          if (reset) field.value = "default";
+          effort.value = field.value;
+          hint.textContent = (reset ? "Reset to Model default. " : "") +
+            (effort.disabled
+              ? "No custom levels reported for this model." +
+                (device ? " Check for updates to ChatGPT Assist Device Login." : "")
+              : "Lower effort usually replies faster. Higher effort may use more of your allowance.");
+        }
+        if (effort) {
+          effort.parentNode.append(hint);
+          input.addEventListener("change", showEfforts);
+          effort.addEventListener("change", showEfforts);
+          showEfforts();
+        }
       }
       function toggle(key, title, detail, where = box) {
         if (!fields[key]) return;
@@ -707,7 +740,6 @@ export function setup(host, hass, servers, requested) {
           head("Model & access", "Choose what " + server.title + " can see and do.");
           box.append(el("h2", device ? "ChatGPT · Codex" : router ? "OpenRouter" : "ChatGPT"));
           models();
-          if (!router && !device) dropdown("reasoning_effort", "Reasoning effort");
           box.append(el("h2", "Permissions"));
           toggle("control", "Device control", "Allow actions on entities exposed to Assist.");
           if (!router && !device)

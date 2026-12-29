@@ -338,7 +338,9 @@ async function settingsPage(width,provider="pending",admin=true) {
     const panel=document.createElement("chatgpt-assist-panel");
     document.body.append(panel);
     const server={entry_id:"demo",title:"Household assistant",provider};
-    const model={name:"model",default:"example/vision",selector:{select:{options:[{label:"Example Vision",value:"example/vision"}]}}};
+    const model={name:"model",default:"example/vision",selector:{select:{options:[{label:"Example Vision",value:"example/vision"},{label:"Simple",value:"simple"},{label:"Fast",value:"fast"}]}}};
+    const effort={name:"reasoning_effort",default:"default",selector:{select:{options:["default","low","high"].map(value=>({value,label:value==="default"?"Model default":value}))}}};
+    const levels={efforts:JSON.stringify({"example/vision":["default","low","high"],simple:["default"],fast:["default","low"]})};
     const toggle=name=>({name,default:name==="control"});
     let stage="";
     panel.hass={user:{id:"example",is_admin:admin},connection:{},callWS:async()=>({agents:[],servers:[server]}),
@@ -348,14 +350,14 @@ async function settingsPage(width,provider="pending",admin=true) {
         if(data.handler)return {flow_id:"setup",menu_options:["connect","settings","review","alexa"]};
         if(data.next_step_id){
           stage=data.next_step_id;
-          return {step_id:stage,data_schema:stage==="settings"?[model,...["control","logs_access","history_access","administration"].map(toggle),{name:"automations",schema:[{name:"automation_ids",default:[]},{name:"new_automation_ids"},toggle("automation_apply")]},{name:"dashboards",schema:[{name:"dashboard_paths",default:[]}]},{name:"sensors",schema:[{name:"history_entity_ids",default:[]}]}]:[]};
+          return {step_id:stage,description_placeholders:levels,data_schema:stage==="settings"?[model,effort,...["control","logs_access","history_access","administration"].map(toggle),{name:"automations",schema:[{name:"automation_ids",default:[]},{name:"new_automation_ids"},toggle("automation_apply")]},{name:"dashboards",schema:[{name:"dashboard_paths",default:[]}]},{name:"sensors",schema:[{name:"history_entity_ids",default:[]}]}]:[]};
         }
         if(data.provider==="codex"&&data.credentials==="begin-device-login"){
           return {step_id:"device",data_schema:[],description_placeholders:{code:"DEMO-1234"}};
         }
-        if(data.action==="poll")return {step_id:"model",data_schema:[model]};
+        if(data.action==="poll")return {step_id:"model",description_placeholders:levels,data_schema:[model,effort]};
         if(data.provider==="openrouter"&&data.credentials==="dummy"){
-          return {step_id:"model",data_schema:[model]};
+          return {step_id:"model",description_placeholders:levels,data_schema:[model,effort]};
         }
         if(data.model&&(!data.provider)){
           window.saved=data;
@@ -373,9 +375,10 @@ test("phone sign-in opens the fixed verification page and polls without requesti
    await page.getByText("DEMO-1234").waitFor();
    assert.equal(await page.getByRole("link",{name:/Open ChatGPT/}).getAttribute("href"),"https://auth.openai.com/codex/device");
    await page.screenshot({path:"test-results/device-login.png"});
+   await page.getByLabel("Reasoning effort",{exact:true}).selectOption("low");
    await page.getByText("Save connection").click();
    await page.getByText("Saved",{exact:true}).waitFor();
-   assert.deepEqual(await page.evaluate(()=>window.saved),{model:"example/vision"});
+   assert.deepEqual(await page.evaluate(()=>window.saved),{model:"example/vision",reasoning_effort:"low"});
    assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  }finally{await page.close()}
 });
@@ -393,11 +396,36 @@ test("setup isolates credentials, selects a provider and saves a verified model"
    await page.screenshot({path:"test-results/provider-setup.png"});
    await page.getByLabel("OpenRouter API key").fill("dummy");
    await page.getByText("Continue →").click();
+   await page.getByLabel("Reasoning effort",{exact:true}).selectOption("low");
    await page.getByText("Save connection").click();
    await page.getByText("Saved",{exact:true}).waitFor();
-   assert.deepEqual(await page.evaluate(()=>window.saved),{model:"example/vision"});
+   assert.deepEqual(await page.evaluate(()=>window.saved),{model:"example/vision",reasoning_effort:"low"});
    assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  }finally{await page.close()}
+});
+test("effort options follow the selected model for every connection",async()=>{
+ for(const provider of ["codex","openrouter","chatgpt"]){
+   const page=await settingsPage(390,provider);
+   try{
+     const effort=page.getByLabel("Reasoning effort",{exact:true});
+     const model=page.getByLabel("Model",{exact:true});
+     await effort.selectOption("high");
+     await model.selectOption("fast");
+     assert.equal(await effort.inputValue(),"default");
+     assert.equal(await effort.locator("option").count(),2);
+     await effort.selectOption("low");
+     await model.selectOption("example/vision");
+     assert.equal(await effort.inputValue(),"low");
+     await model.selectOption("simple");
+     assert.equal(await effort.isDisabled(),true);
+     assert.equal(await effort.inputValue(),"default");
+     await model.selectOption("example/vision");
+     await effort.selectOption("high");
+     await page.getByText("Save changes").click();
+     await page.getByText("Saved",{exact:true}).waitFor();
+     assert.equal(await page.evaluate(()=>window.saved.reasoning_effort),"high");
+   }finally{await page.close()}
+ }
 });
 test("mobile setup, access controls and admin boundary",async()=>{
  for(const [width,provider,admin] of [[390,"pending",true],[1160,"openrouter",true],[390,"pending",false]]){

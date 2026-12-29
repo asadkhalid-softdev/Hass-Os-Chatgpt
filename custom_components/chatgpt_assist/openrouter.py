@@ -7,7 +7,7 @@ import aiohttp
 
 from .api import ModelError
 from .auth import AuthError, ConnectionError
-from .const import MAX_INPUT_BYTES, MAX_RESPONSE_BYTES, NAMESPACE
+from .const import MAX_INPUT_BYTES, MAX_RESPONSE_BYTES, NAMESPACE, REASONING_EFFORTS
 
 ROOT = "https://openrouter.ai/api/v1"
 
@@ -69,7 +69,15 @@ async def models(session, key, *, verify=False):
             and "text" in outputs
         ):
             params = row.get("supported_parameters")
+            reasoning = row.get("reasoning")
+            efforts = []
+            if isinstance(reasoning, dict) and "supported_efforts" in reasoning:
+                efforts = reasoning["supported_efforts"]
+            elif isinstance(params, list) and "reasoning" in params:
+                # Older catalogs expose only the normalized reasoning parameter.
+                efforts = ["low", "medium", "high"]
             result[model] = {
+                "efforts": efforts,
                 "value": model,
                 "label": str(row.get("name") or model)[:160],
                 "tools": isinstance(params, list) and "tools" in params,
@@ -99,6 +107,8 @@ async def response(session, token, model, inputs, tools, *, reasoning_effort="de
     if functions:
         payload.update(tools=functions, parallel_tool_calls=False)
     if reasoning_effort != "default":
+        if reasoning_effort not in REASONING_EFFORTS:
+            raise ModelError("Invalid reasoning effort. Choose Model default in Model & access.")
         payload["reasoning"] = {"effort": reasoning_effort}
     extra = sum(
         len(json.dumps(m["content"][1:]).encode())

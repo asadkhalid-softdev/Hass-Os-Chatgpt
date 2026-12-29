@@ -1,7 +1,7 @@
 name: ChatGPT Assist Device Login
 slug: codex_assist
 description: Sign in from a phone and run subscription-backed Codex requests for ChatGPT Assist.
-version: "0.14.0"
+version: "0.14.1"
 url: https://github.com/asadkhalid-softdev/Hass-Os-Chatgpt
 arch:
   - amd64

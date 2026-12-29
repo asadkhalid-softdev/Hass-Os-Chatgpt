@@ -36,7 +36,7 @@ async def test_two_modalities_required(monkeypatch):
             "supported_parameters": params,
         }
         for slug, types, out, params in [
-            ("a", ["text", "image"], ["text"], ["tools"]),
+            ("a", ["text", "image"], ["text"], ["tools", "reasoning"]),
             ("b", ["text"], ["text"], []),
             ("c", ["image", "text"], ["image"], []),
             ("d", ["image", "text"], ["text"], []),
@@ -48,7 +48,30 @@ async def test_two_modalities_required(monkeypatch):
         await router.models(None, "{}", verify=True)
     found = await router.models(None, "sk-or-" + "x" * 20, verify=True)
     assert [(m["value"], m["tools"]) for m in found] == [("a", True), ("d", False)]
+    assert found[0]["efforts"] == ["low", "medium", "high"]
+    assert found[1]["efforts"] == []
     assert [c.args[2] for c in request.call_args_list] == ["/key", "/models/user"]
+
+
+async def test_reported_efforts_override_generic_choices(monkeypatch):
+    chat_model = {
+        "visibility": "list",
+        "slug": "vision",
+        "input_modalities": ["text", "image"],
+        "supported_reasoning_levels": [{"effort": "minimal"}, "medium"],
+    }
+    monkeypatch.setattr(api, "request_json", AsyncMock(return_value={"models": [chat_model]}))
+    rows = await api.available_models(None, "demo")
+    assert config_flow.effort_map(rows, "chatgpt") == {"vision": ["default", "minimal", "medium"]}
+    router_model = {
+        "id": "vision",
+        "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]},
+        "supported_parameters": ["reasoning"],
+        "reasoning": {"supported_efforts": ["high", "none"]},
+    }
+    monkeypatch.setattr(router, "request", AsyncMock(return_value={"data": [router_model]}))
+    rows = await router.models(None, "demo")
+    assert config_flow.effort_map(rows, "openrouter") == {"vision": ["default", "none", "high"]}
 
 
 async def test_pending_entry_and_private_key(tmp_path, monkeypatch):
@@ -72,7 +95,9 @@ async def test_pending_entry_and_private_key(tmp_path, monkeypatch):
     flow.handler = entry.entry_id
     monkeypatch.setattr(config_flow, "async_get_clientsession", lambda hass: None)
     monkeypatch.setattr(
-        router, "models", AsyncMock(return_value=[{"value": "vision", "label": "Vision", "tools": True}])
+        router,
+        "models",
+        AsyncMock(return_value=[{"value": "vision", "label": "Vision", "tools": True, "efforts": ["low"]}]),
     )
     try:
         menu = await flow.async_step_init()
@@ -81,7 +106,11 @@ async def test_pending_entry_and_private_key(tmp_path, monkeypatch):
         step = await flow.async_step_connect({"provider": "openrouter", "credentials": secret})
         assert secret not in str(step) and "api_key" not in entry.data
         assert (await flow.async_step_model({"model": "other"}))["errors"]
-        assert (await flow.async_step_model({"model": "vision"}))["reason"] == "connected"
+        assert (await flow.async_step_model({"model": "vision", "reasoning_effort": "high"}))["errors"]
+        assert (await flow.async_step_model({"model": "vision", "reasoning_effort": "low"}))[
+            "reason"
+        ] == "connected"
+        assert entry.options["reasoning_effort"] == "low"
         assert entry.data["api_key"] == secret and entry.options["model_tools"]
         assert not entry.options["control"]
         assert secret not in str(entry.options)
@@ -97,7 +126,11 @@ async def test_pending_entry_and_private_key(tmp_path, monkeypatch):
 async def test_tool_adapter(monkeypatch):
     call = {"type": "function_call", "arguments": "{}", "call_id": "c", "name": "read"}
     request = AsyncMock(
-        side_effect=[{"status": "completed", "output": [call]}, {"status": "incomplete", "output": [call]}]
+        side_effect=[
+            {"status": "completed", "output": [call]},
+            {"status": "completed", "output": []},
+            {"status": "incomplete", "output": [call]},
+        ]
     )
     monkeypatch.setattr(router, "request", request)
     tools = [{"type": "namespace", "name": NAMESPACE, "tools": [{"type": "function", "name": "read"}]}]
@@ -119,6 +152,9 @@ async def test_tool_adapter(monkeypatch):
     result = await router.response(*args)
     assert result["output"][0]["namespace"] == NAMESPACE
     sent = request.call_args.args[3]
+    assert "reasoning" not in sent
+    await router.response(*args, reasoning_effort="medium")
+    assert request.call_args.args[3]["reasoning"] == {"effort": "medium"}
     assert sent["tools"] == tools[0]["tools"] and not sent["store"]
     assert sent["input"][0]["content"][1]["type"] == "input_image"
     with pytest.raises(api.ModelError):

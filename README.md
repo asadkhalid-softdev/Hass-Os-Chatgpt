@@ -57,13 +57,13 @@ On older installations with HACS, you can instead add the same repository URL un
 
 This mode runs the [Codex app server](https://developers.openai.com/codex/app-server/) on Home Assistant OS. It uses the Codex portion of your personal ChatGPT Plus or Pro plan. It never uses an API key or switches to another provider. Before each model turn, it checks that included usage is allowed and blocks requests if credit status is unknown or credits are available. This is a preflight check. OpenAI controls final metering and limits can change during a request. See [Codex pricing](https://developers.openai.com/codex/pricing/).
 
-Device mode supports text, images, text attachments and enabled Home Assistant tools. Web search, PDF input and custom reasoning effort are unavailable in this mode. See [app security and troubleshooting](codex_assist/DOCS.md).
+Device mode supports text, images, text attachments and enabled Home Assistant tools. Web search and PDF input are unavailable in this mode. See [app security and troubleshooting](codex_assist/DOCS.md).
 
 ### OpenRouter
 
 1. Select **OpenRouter**. [Create a dedicated API key](https://openrouter.ai/settings/keys) with a spending limit. Check your routing and privacy preferences before granting access to home data.
 2. Paste the key and select **Continue**. This checks the key and loads the models available through your OpenRouter account.
-3. Choose a model and select **Save connection**. Open chat. You can replace the key later under **Connection**. Revoke the old key in OpenRouter after replacement. Hosted ChatGPT web search and custom reasoning settings are unavailable on this route.
+3. Choose a model and select **Save connection**. Open chat. You can replace the key later under **Connection**. Revoke the old key in OpenRouter after replacement. Hosted ChatGPT web search is unavailable on this route.
 
 ### Connect your ChatGPT account
 
@@ -83,6 +83,12 @@ Device mode supports text, images, text attachments and enabled Home Assistant t
 4. Return to the original settings tab within five minutes. It automatically verifies the result and loads compatible models. Choose a model and select **Save connection**.
 
 If browser policy blocks loopback access, use [Advanced · Import credential JSON](docs/INSTALLATION.md#manual-json-fallback). Never share credentials or sign-in links.
+
+### Choose reasoning effort
+
+All three connection methods show **Reasoning effort** below the model during setup and under **ChatGPT Assist → Settings → Model & access**. Choose **Model default** to let the provider decide, or try **Low** for faster voice replies if available. Save changes to apply the choice to sidebar chat, Assist and Alexa.
+
+For phone sign-in, update **ChatGPT Assist Device Login** to **0.14.1** or newer under **Settings → Apps** and start it. Version 0.14.0 of the app only supports the default. You can keep your existing connection. [See how available levels are selected](docs/REASONING.md).
 
 ## 3. Test the sidebar
 

@@ -9,6 +9,10 @@ Use this app with ChatGPT Assist on Home Assistant OS (amd64 or aarch64). Keep i
 3. Choose the gear next to this service, then **Open settings → ChatGPT → Sign in with device code**.
 4. Copy the code, open [OpenAI's device page](https://auth.openai.com/codex/device) and approve your own sign-in. Return to the same Home Assistant tab, choose a model and save within nine minutes. Review permissions before enabling home control.
 
+## Reasoning effort
+
+With both the integration and this app on 0.14.1 or later, open **ChatGPT Assist → Settings → Model & access**. Choose a model, select **Reasoning effort** and save. You can also choose the level during setup. **Model default** leaves the choice to Codex. Changing effort does not require signing in again.
+
 ## Troubleshooting
 
 - **App unavailable** — Check that this app is running and both the integration and app are up to date. Restart the app if the local connection was interrupted.

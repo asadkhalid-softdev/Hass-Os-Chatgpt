@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.14.1
+
+- Choose **Reasoning effort** during setup and in **Model & access** for ChatGPT device login, ChatGPT desktop sign-in and OpenRouter. Switching models keeps a compatible level and explains when it resets to default.
+- Device login users should update **ChatGPT Assist Device Login** under **Settings → Apps** as well as the integration. Start the updated app, restart Home Assistant Core after the integration update and refresh the browser. Existing connections stay signed in.
+
 ## 0.14.0
 
 - Sign in on a phone with an OpenAI device code. No desktop helper, credential JSON or API key is needed for this mode.

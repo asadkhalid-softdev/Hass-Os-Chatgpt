@@ -136,15 +136,18 @@ async def available_models(session: aiohttp.ClientSession, token: str) -> list[d
     data = await request_json(
         session, "GET", API_URL + "/models", headers={"Authorization": "Bearer " + token}
     )
-    models = [
-        {"value": m["slug"], "label": m.get("display_name", m["slug"])}
-        for m in data.get("models", [])
-        if isinstance(m, dict)
-        and m.get("visibility") == "list"
-        and isinstance(m.get("slug"), str)
-        and m["slug"]
-        and vision_model(m)
-    ]
+    models = []
+    for model in data.get("models", []):
+        if not isinstance(model, dict) or model.get("visibility") != "list":
+            continue
+        slug = model.get("slug")
+        if not isinstance(slug, str) or not slug or not vision_model(model):
+            continue
+        row = {"value": slug, "label": model.get("display_name", slug)}
+        levels = model.get("supported_reasoning_levels")
+        if isinstance(levels, list):
+            row["efforts"] = [v.get("effort") if isinstance(v, dict) else v for v in levels]
+        models.append(row)
     if not models:
         raise ModelError("This account returned no eligible ChatGPT models.")
     return models

@@ -305,7 +305,11 @@ class ChatGPTConversation(conversation.ConversationEntity):
             inputs = augment(inputs_from_log(chat_log), notes, turn)
             if device:
                 result = await codex.response(
-                    self.entry.data["device_session"], self.entry.options["model"], inputs, tools
+                    self.entry.data["device_session"],
+                    self.entry.options["model"],
+                    inputs,
+                    tools,
+                    **reasoning_options,
                 )
             else:
                 result = await generate(

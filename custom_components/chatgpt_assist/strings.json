@@ -143,7 +143,8 @@
         "title": "Choose a model",
         "description": "Only models with text and image input are listed. Chat-only models cannot call tools.",
         "data": {
-          "model": "Model"
+          "model": "Model",
+          "reasoning_effort": "Reasoning effort"
         }
       },
       "pair": {
